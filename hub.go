@@ -154,6 +154,9 @@ func newHub(dir, listen string) (*Hub, error) {
 		return nil, fmt.Errorf(T("config hub illeggibile: %w"), err)
 	}
 	setLang(h.cfg.Lang)
+	if err := h.applyAdminReset(); err != nil {
+		return nil, err
+	}
 	if h.cfg.AdminHash == "" {
 		pw := randPassword(16)
 		h.setAdminPassword(pw)
@@ -187,6 +190,43 @@ func newHub(dir, listen string) (*Hub, error) {
 func (h *Hub) setAdminPassword(pw string) {
 	h.cfg.AdminSalt = randHex(16)
 	h.cfg.AdminHash = hashAdmin(pw, h.cfg.AdminSalt)
+}
+
+// adminResetPath è la password amministratore scritta da "encluca hub-reset-password", in attesa
+// del prossimo avvio dell'hub. È un file a parte perché un hub in esecuzione riscrive
+// hub-config.json con la password che ha in memoria.
+func adminResetPath(dir string) string { return filepath.Join(dir, "admin-reset.json") }
+
+type adminReset struct {
+	AdminSalt string `json:"adminSalt"`
+	AdminHash string `json:"adminHash"`
+}
+
+func writeAdminReset(dir, pw string) error {
+	r := adminReset{AdminSalt: randHex(16)}
+	r.AdminHash = hashAdmin(pw, r.AdminSalt)
+	return saveJSON(adminResetPath(dir), &r)
+}
+
+// applyAdminReset applica all'avvio la password di hub-reset-password, se c'è, e toglie il file.
+func (h *Hub) applyAdminReset() error {
+	var r adminReset
+	if err := loadJSON(adminResetPath(h.dir), &r); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf(T("config hub illeggibile: %w"), err)
+	}
+	if r.AdminSalt == "" || r.AdminHash == "" {
+		return fmt.Errorf(T("config hub illeggibile: %w"), errors.New(adminResetPath(h.dir)+": adminSalt/adminHash"))
+	}
+	h.cfg.AdminSalt, h.cfg.AdminHash = r.AdminSalt, r.AdminHash
+	if err := h.saveCfg(); err != nil {
+		return err
+	}
+	os.Remove(adminResetPath(h.dir))
+	h.log.Print(T("Password amministratore cambiata"))
+	return nil
 }
 
 func (h *Hub) saveCfg() error   { return saveJSON(h.cfgPath(), &h.cfg) }
@@ -366,6 +406,24 @@ func (h *Hub) apiPair(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if wait := h.limiter.blocked(ip); wait > 0 {
 		tooMany(w, wait)
+		return
+	}
+	// senza codici in attesa non c'è nulla da confrontare: stessa risposta di un codice
+	// sbagliato, ma senza leggere la richiesta
+	h.mu.Lock()
+	h.pruneExpiredPairsLocked()
+	waiting := false
+	for _, d := range h.cfg.Devices {
+		if d.TokenHash == "" {
+			waiting = true
+			break
+		}
+	}
+	h.mu.Unlock()
+	if !waiting {
+		h.limiter.fail(ip)
+		h.log.Printf(T("Codice di abbinamento non valido, già usato o scaduto (da %s)"), ip)
+		writeErr(w, http.StatusGone, T("codice di abbinamento già usato o scaduto: generane uno nuovo dalla pagina del NAS"))
 		return
 	}
 	var body struct{ Key string }
@@ -975,6 +1033,8 @@ func (h *Hub) adminPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	os.Remove(filepath.Join(h.dir, "admin-password.txt"))
+	// una password cambiata qui vale più di una reimpostazione ancora in attesa del riavvio
+	os.Remove(adminResetPath(h.dir))
 	// chi conosceva la vecchia password perde l'accesso: resta valida solo la sessione
 	// che ha fatto il cambio (gli altri browser devono rientrare con la nuova)
 	cur, _ := r.Cookie("el_session")
@@ -999,8 +1059,10 @@ func securityHeaders(next http.Handler) http.Handler {
 
 func (h *Hub) handler() http.Handler {
 	mux := http.NewServeMux()
+	// la versione non si dà a chi non ha fatto l'accesso: i dispositivi la ricevono in
+	// X-Encluca-Hub-Version (withDevice), l'amministratore in /admin/api/status
 	mux.HandleFunc("/api/v1/ping", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"app": "encluca-hub", "version": Version})
+		writeJSON(w, http.StatusOK, map[string]string{"app": "encluca-hub"})
 	})
 	mux.HandleFunc("/api/v1/pair", h.apiPair)
 	mux.HandleFunc("/api/v1/meta", h.withDevice(h.apiMeta))
@@ -1030,8 +1092,9 @@ func (h *Hub) handler() http.Handler {
 	mux.HandleFunc("/admin/api/vault/meta", h.withBrowseRead(h.apiBrowseMeta))
 	mux.HandleFunc("/admin/api/vault/list", h.withBrowseRead(h.apiBrowseList))
 	mux.HandleFunc("/admin/api/vault/file", h.withBrowseRead(h.apiBrowseFile))
-	mux.HandleFunc("/admin/wasm_exec.js", serveStatic("web/wasm_exec.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("/admin/vault.wasm", serveStatic("web/vault.wasm", "application/wasm"))
+	// il modulo di decifratura serve solo all'esplorazione (spenta di default) e dopo l'accesso
+	mux.HandleFunc("/admin/wasm_exec.js", h.withBrowseRead(serveStatic("web/wasm_exec.js", "text/javascript; charset=utf-8")))
+	mux.HandleFunc("/admin/vault.wasm", h.withBrowseRead(serveStatic("web/vault.wasm", "application/wasm")))
 	mux.HandleFunc("/admin/api/gdrive/config", h.withAdmin(h.gd.apiConfig))
 	mux.HandleFunc("/admin/api/gdrive/auth", h.withAdmin(h.gd.apiAuth))
 	mux.HandleFunc("/admin/api/gdrive/run", h.withAdmin(h.gd.apiRun))

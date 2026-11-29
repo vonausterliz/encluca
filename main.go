@@ -106,13 +106,12 @@ func main() {
 		fs := flag.NewFlagSet("hub-reset-password", flag.ExitOnError)
 		data := fs.String("data", envOr("ENCLUCA_DATA", "/data"), "cartella dati dell'hub")
 		fs.Parse(os.Args[2:])
-		h, err := newHub(*data, "")
-		if err != nil {
-			fatal(err)
-		}
+		// La nuova password non si scrive in hub-config.json: un hub in esecuzione lo riscrive con
+		// la password che ha in memoria al primo salvataggio (basta un dispositivo collegato), e al
+		// riavvio varrebbe ancora quella vecchia. La applica l'hub al prossimo avvio, da un file a
+		// parte che non riscrive mai (vedi applyAdminReset).
 		pw := randPassword(16)
-		h.setAdminPassword(pw)
-		if err := h.saveCfg(); err != nil {
+		if err := writeAdminReset(*data, pw); err != nil {
 			fatal(err)
 		}
 		os.WriteFile(filepath.Join(*data, "admin-password.txt"), []byte(pw+"\n"), 0o600)
