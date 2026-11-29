@@ -176,7 +176,14 @@ func (c *Client) statePath() string { return filepath.Join(c.dir, "state.json") 
 func (c *Client) metaCache() string { return filepath.Join(c.dir, "vault-meta.json") }
 func (c *Client) mirrorDir() string { return filepath.Join(c.dir, "mirror") }
 func (c *Client) tmpDir() string    { return filepath.Join(c.dir, "tmp") }
+
+// mirrorPath è il file cifrato di enc nella copia locale. Un percorso non valido (che il NAS
+// non dovrebbe mai mandare: syncEntry lo scarta prima) finisce su un nome che nessun file
+// cifrato può avere, così nessuna operazione esce mai dalla cartella mirror.
 func (c *Client) mirrorPath(enc string) string {
+	if !validEncPath(enc) {
+		return filepath.Join(c.mirrorDir(), "_invalid")
+	}
 	return filepath.Join(c.mirrorDir(), filepath.FromSlash(enc))
 }
 
@@ -987,6 +994,12 @@ func (c *Client) resolveConflictLocked(enc string) error {
 
 // syncEntry allinea un file allo stato remoto e.
 func (c *Client) syncEntry(ctx context.Context, e *Entry) error {
+	if !validEncPath(e.Path) {
+		// il percorso arriva dal NAS: uno non cifrato (es. "../x") porterebbe fuori dalla
+		// cartella mirror. La voce si salta, senza errore, così la sincronizzazione va avanti.
+		c.log.Printf(T("Il NAS ha inviato un percorso non valido, ignorato: %q"), e.Path)
+		return nil
+	}
 	c.syncMu.Lock()
 	defer c.syncMu.Unlock()
 	c.mu.Lock()
@@ -1342,6 +1355,10 @@ func (c *Client) pushOnce(ctx context.Context) {
 					continue
 				}
 				return
+			}
+			if e.Path != enc {
+				c.log.Printf(T("Il NAS ha inviato un percorso non valido, ignorato: %q"), e.Path)
+				continue
 			}
 			c.mu.Lock()
 			st := c.st.Files[enc]

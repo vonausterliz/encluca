@@ -144,6 +144,8 @@ var enMessages = map[string]string{
 	"config hub illeggibile: %w":                                 "unreadable hub config: %w",
 	"Password amministratore iniziale: %s (salvata anche in %s)": "Initial administrator password: %s (also saved in %s)",
 	"indice illeggibile: %w":                                     "unreadable index: %w",
+	"Voce dell'indice con percorso non valido, scartata: %q":     "Index entry with an invalid path, discarded: %q",
+	"Il NAS ha inviato un percorso non valido, ignorato: %q":     "The NAS sent an invalid path, ignored: %q",
 	"Indice ricostruito: %d file":                                "Index rebuilt: %d files",
 	"questo dispositivo usa una versione di encluca troppo vecchia per questo NAS: aggiornalo alla %s o successiva": "this device runs a version of encluca that is too old for this NAS: update it to %s or later",
 	"il NAS richiede una versione più recente di encluca: aggiorna questo computer":                                 "the NAS requires a newer version of encluca: update this computer",

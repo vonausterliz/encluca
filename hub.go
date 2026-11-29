@@ -175,6 +175,14 @@ func newHub(dir, listen string) (*Hub, error) {
 	if h.idx.Entries == nil {
 		h.idx.Entries = map[string]*Entry{}
 	}
+	// le API accettano solo percorsi cifrati, ma index.json si può modificare a mano sul NAS:
+	// una voce con un percorso non valido non arriva mai ai dispositivi
+	for p, e := range h.idx.Entries {
+		if e == nil || !validEncPath(p) || e.Path != p {
+			delete(h.idx.Entries, p)
+			h.log.Printf(T("Voce dell'indice con percorso non valido, scartata: %q"), p)
+		}
+	}
 	if err := h.loadOrCreateCert(); err != nil {
 		return nil, err
 	}
