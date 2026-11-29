@@ -313,5 +313,7 @@ var enMessages = map[string]string{
 	"Chiusura della cassaforte prima della sospensione": "Closing the vault before suspend",
 	"Avvio automatico dell'icona non configurato: %v":   "Icon autostart not configured: %v",
 	"Icona nella barra non avviata: %v":                 "Tray icon not started: %v",
-	"Icona di Encluca nella barra di sistema":           "Encluca icon in the system tray",
+	"spazio su disco del NAS quasi esaurito: libera spazio sul NAS, i file restano in coda su questo computer": "the NAS disk is almost full: free some space on the NAS, the files stay queued on this computer",
+	"Spazio su disco del NAS quasi esaurito: i nuovi file sono rifiutati finché non se ne libera":              "NAS disk almost full: new files are refused until some space is freed",
+	"Icona di Encluca nella barra di sistema":                                                                  "Encluca icon in the system tray",
 }

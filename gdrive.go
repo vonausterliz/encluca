@@ -89,7 +89,7 @@ var (
 )
 
 func newGDrive(h *Hub) *GDrive {
-	g := &GDrive{h: h, trigger: make(chan struct{}, 1), httpc: &http.Client{Timeout: 0}}
+	g := &GDrive{h: h, trigger: make(chan struct{}, 1), httpc: newGDriveHTTPClient()}
 	loadJSON(g.statePath(), &g.st)
 	g.lastOK, g.lastInfo = g.st.LastOK, g.st.LastInfo
 	if g.st.Folders == nil {
@@ -99,6 +99,15 @@ func newGDrive(h *Hub) *GDrive {
 		g.st.Files = map[string]*gdFile{}
 	}
 	return g
+}
+
+// newGDriveHTTPClient: nessun limite di durata totale (un file grande su una linea lenta deve
+// poter finire), ma una risposta di Google che non arriva interrompe la richiesta: senza questo
+// limite una connessione rimasta appesa fermerebbe il backup per sempre, in silenzio.
+func newGDriveHTTPClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 5 * time.Minute
+	return &http.Client{Transport: tr}
 }
 
 func (g *GDrive) statePath() string { return filepath.Join(g.h.dir, "gdrive-state.json") }

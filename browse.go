@@ -20,15 +20,20 @@ func (h *Hub) browseEnabled() bool {
 }
 
 // withBrowse aggiunge a withAdmin il controllo che la funzione sia attiva.
-func (h *Hub) withBrowse(fn http.HandlerFunc) http.HandlerFunc {
-	return h.withAdmin(func(w http.ResponseWriter, r *http.Request) {
+func (h *Hub) withBrowse(fn http.HandlerFunc) http.HandlerFunc { return h.browseOnly(fn, false) }
+
+// withBrowseRead è withBrowse per le sole letture (GET).
+func (h *Hub) withBrowseRead(fn http.HandlerFunc) http.HandlerFunc { return h.browseOnly(fn, true) }
+
+func (h *Hub) browseOnly(fn http.HandlerFunc, read bool) http.HandlerFunc {
+	return h.adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		if !h.browseEnabled() {
 			writeErr(w, http.StatusForbidden, T("funzione disattivata: attivala in Impostazioni"))
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		fn(w, r)
-	})
+	}, read)
 }
 
 func (h *Hub) adminBrowseToggle(w http.ResponseWriter, r *http.Request) {

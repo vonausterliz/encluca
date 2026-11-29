@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/scrypt"
@@ -118,8 +119,9 @@ type Hub struct {
 	scryptSem     chan struct{}
 	trash         []trashItem
 	versions      []versionItem
-	latest        string // ultima versione pubblicata (solo per l'avviso: l'hub non si aggiorna da solo)
-	latestFail    bool   // errore del controllo già registrato
+	latest        string      // ultima versione pubblicata (solo per l'avviso: l'hub non si aggiorna da solo)
+	latestFail    bool        // errore del controllo già registrato
+	diskFull      atomic.Bool // spazio su disco quasi esaurito (già segnalato nel registro)
 }
 
 func (h *Hub) vaultDir() string  { return filepath.Join(h.dir, "vault") }
@@ -524,6 +526,11 @@ func (h *Hub) apiFile(w http.ResponseWriter, r *http.Request, d *Device) {
 			return
 		}
 		wantSHA := r.URL.Query().Get("sha")
+		room, ok := h.roomFor(r.ContentLength)
+		if !ok {
+			writeErr(w, http.StatusInsufficientStorage, diskFullMsg())
+			return
+		}
 		tmp, err := os.CreateTemp(h.tmpDir(), "up-*")
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -532,11 +539,19 @@ func (h *Hub) apiFile(w http.ResponseWriter, r *http.Request, d *Device) {
 		tmpName := tmp.Name()
 		defer os.Remove(tmpName)
 		hs := sha256.New()
-		size, err := io.Copy(io.MultiWriter(tmp, hs), r.Body)
+		body := io.Reader(r.Body)
+		if room >= 0 { // anche senza dimensione dichiarata non si va oltre lo spazio disponibile
+			body = io.LimitReader(r.Body, room+1)
+		}
+		size, err := io.Copy(io.MultiWriter(tmp, hs), body)
 		if err == nil {
 			err = tmp.Sync()
 		}
 		tmp.Close()
+		if err == nil && room >= 0 && size > room {
+			writeErr(w, http.StatusInsufficientStorage, diskFullMsg())
+			return
+		}
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, T("upload interrotto"))
 			return
@@ -693,6 +708,34 @@ func (h *Hub) learnHost(r *http.Request) {
 
 func validVersion(v string) bool { _, ok := parseVersion(v); return ok }
 
+// minFreeSpace è lo spazio che resta sempre libero sul disco dell'hub: a disco pieno non si
+// salverebbero più indice, cestino e versioni, e i dati già presenti sarebbero a rischio.
+const minFreeSpace = 1 << 30
+
+func diskFullMsg() string {
+	return T("spazio su disco del NAS quasi esaurito: libera spazio sul NAS, i file restano in coda su questo computer")
+}
+
+// roomFor dice se c'è posto per un file di size byte (-1 = non dichiarata) lasciando libero
+// minFreeSpace, e quanti byte si possono ancora ricevere (-1 = non si sa: se lo spazio libero
+// non si riesce a leggere non si blocca nulla).
+func (h *Hub) roomFor(size int64) (int64, bool) {
+	free, ok := diskFree(h.dir)
+	if !ok {
+		return -1, true
+	}
+	var avail int64
+	if free > minFreeSpace {
+		avail = int64(min(free-minFreeSpace, 1<<62))
+	}
+	room := avail > 0 && size <= avail
+	// una riga sola nel registro quando inizia il problema, non una per ogni file rifiutato
+	if was := h.diskFull.Swap(!room); !room && !was {
+		h.log.Print(T("Spazio su disco del NAS quasi esaurito: i nuovi file sono rifiutati finché non se ne libera"))
+	}
+	return avail, room
+}
+
 // hasLiveDirLocked dice se enc è una voce cartella non cancellata.
 func (h *Hub) hasLiveDirLocked(enc string) bool {
 	e := h.idx.Entries[enc]
@@ -716,9 +759,23 @@ func (h *Hub) adminOK(r *http.Request) bool {
 	return true
 }
 
-func (h *Hub) withAdmin(fn http.HandlerFunc) http.HandlerFunc {
+// withAdmin protegge le azioni dell'amministratore: niente GET, e l'intestazione X-Encluca
+// (che una pagina di un altro sito non può aggiungere senza il permesso CORS dell'hub). Il
+// cookie è SameSite=Strict, ma le altre app sullo stesso NAS contano come "stesso sito": senza
+// questo controllo una loro pagina potrebbe, con una semplice immagine, scollegare Google Drive.
+func (h *Hub) withAdmin(fn http.HandlerFunc) http.HandlerFunc { return h.adminOnly(fn, false) }
+
+// withAdminRead è withAdmin per le sole letture, che accettano anche GET.
+func (h *Hub) withAdminRead(fn http.HandlerFunc) http.HandlerFunc { return h.adminOnly(fn, true) }
+
+func (h *Hub) adminOnly(fn http.HandlerFunc, read bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Header.Get("X-Encluca") != "1" {
+		isGet := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if isGet && !read {
+			writeErr(w, http.StatusMethodNotAllowed, T("metodo non ammesso"))
+			return
+		}
+		if !isGet && r.Header.Get("X-Encluca") != "1" {
 			writeErr(w, http.StatusForbidden, T("richiesta non valida"))
 			return
 		}
@@ -763,6 +820,10 @@ func (h *Hub) adminLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) adminLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || r.Header.Get("X-Encluca") != "1" {
+		writeErr(w, http.StatusMethodNotAllowed, T("metodo non ammesso"))
+		return
+	}
 	if c, err := r.Cookie("el_session"); err == nil {
 		h.mu.Lock()
 		delete(h.sessions, c.Value)
@@ -952,7 +1013,7 @@ func (h *Hub) handler() http.Handler {
 
 	mux.HandleFunc("/admin/api/login", h.adminLogin)
 	mux.HandleFunc("/admin/api/logout", h.adminLogout)
-	mux.HandleFunc("/admin/api/status", h.withAdmin(h.adminStatus))
+	mux.HandleFunc("/admin/api/status", h.withAdminRead(h.adminStatus))
 	mux.HandleFunc("/admin/api/devices", h.withAdmin(h.adminDevices))
 	mux.HandleFunc("/admin/api/password", h.withAdmin(h.adminPassword))
 	mux.HandleFunc("/admin/api/lang", h.withAdmin(h.adminLang))
@@ -964,11 +1025,11 @@ func (h *Hub) handler() http.Handler {
 	mux.HandleFunc("/encluca-ca.crt", h.serveCACert)
 	mux.HandleFunc("/admin/api/versions/config", h.withAdmin(h.adminVersionsConfig))
 	mux.HandleFunc("/admin/api/versions/restore-at", h.withAdmin(h.adminVersionsRestoreAt))
-	mux.HandleFunc("/admin/api/vault/versions", h.withBrowse(h.apiBrowseVersions))
+	mux.HandleFunc("/admin/api/vault/versions", h.withBrowseRead(h.apiBrowseVersions))
 	mux.HandleFunc("/admin/api/vault/versions/restore", h.withBrowse(h.apiBrowseVersionRestore))
-	mux.HandleFunc("/admin/api/vault/meta", h.withBrowse(h.apiBrowseMeta))
-	mux.HandleFunc("/admin/api/vault/list", h.withBrowse(h.apiBrowseList))
-	mux.HandleFunc("/admin/api/vault/file", h.withBrowse(h.apiBrowseFile))
+	mux.HandleFunc("/admin/api/vault/meta", h.withBrowseRead(h.apiBrowseMeta))
+	mux.HandleFunc("/admin/api/vault/list", h.withBrowseRead(h.apiBrowseList))
+	mux.HandleFunc("/admin/api/vault/file", h.withBrowseRead(h.apiBrowseFile))
 	mux.HandleFunc("/admin/wasm_exec.js", serveStatic("web/wasm_exec.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("/admin/vault.wasm", serveStatic("web/vault.wasm", "application/wasm"))
 	mux.HandleFunc("/admin/api/gdrive/config", h.withAdmin(h.gd.apiConfig))
@@ -1002,6 +1063,9 @@ func (h *Hub) run(ctx context.Context) error {
 		Handler:           h.handler(),
 		TLSConfig:         h.tlsConfig(),
 		ReadHeaderTimeout: 20 * time.Second,
+		// le connessioni lasciate aperte senza richieste si chiudono (la lunga attesa delle
+		// modifiche è una richiesta in corso, non conta)
+		IdleTimeout: 2 * time.Minute,
 	}
 	gdDone := make(chan struct{})
 	go func() {
