@@ -1067,6 +1067,13 @@ func (h *Hub) run(ctx context.Context) error {
 		// modifiche è una richiesta in corso, non conta)
 		IdleTimeout: 2 * time.Minute,
 	}
+	// HTTP/2 resta spento: i client di encluca parlano HTTP/1.1 e i browser ripiegano su
+	// HTTP/1.1 da soli, così il codice HTTP/2 non è raggiungibile dalla rete prima
+	// dell'accesso. ENCLUCA_HTTP2=1 lo riattiva. Una mappa vuota (non nil) è il modo
+	// documentato da net/http per non attivarlo.
+	if os.Getenv("ENCLUCA_HTTP2") != "1" {
+		srv.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){}
+	}
 	gdDone := make(chan struct{})
 	go func() {
 		defer close(gdDone)
