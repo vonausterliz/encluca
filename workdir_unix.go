@@ -7,8 +7,9 @@ import (
 	"syscall"
 )
 
-// ownedByMe dice se il file appartiene all'utente che esegue il programma.
-func ownedByMe(fi os.FileInfo) bool {
+// ownedByMe dice se il file appartiene all'utente che esegue il programma (path serve solo
+// su Windows, dove il proprietario non è in fi).
+func ownedByMe(path string, fi os.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return !ok || int(st.Uid) == os.Getuid()
 }

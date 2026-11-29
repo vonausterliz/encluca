@@ -1801,7 +1801,7 @@ func (c *Client) Open(password string) error {
 		if fi.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf(T("%s è un collegamento simbolico: scegli una cartella vera"), work)
 		}
-		if !fi.IsDir() || !ownedByMe(fi) {
+		if !fi.IsDir() || !ownedByMe(work, fi) {
 			return fmt.Errorf(T("%s non è una cartella di questo utente: scegline un'altra"), work)
 		}
 	}
