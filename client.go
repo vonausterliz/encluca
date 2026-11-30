@@ -320,10 +320,23 @@ func (e *httpStatusErr) Error() string {
 	return fmt.Sprintf("NAS HTTP %d: %s", e.Code, strings.TrimSpace(string(e.Body)))
 }
 
+// checkHubURL: l'identità del NAS si verifica solo dentro TLS (verifyHubConn). Un hubUrl
+// http:// scritto a mano in config.json la scavalcherebbe e manderebbe il token in chiaro:
+// nessuna richiesta parte verso un indirizzo che non sia https://.
+func checkHubURL(base string) error {
+	if base != "" && !strings.HasPrefix(base, "https://") {
+		return errors.New(T("indirizzo del NAS non sicuro (deve iniziare con https://): abbina di nuovo questo computer"))
+	}
+	return nil
+}
+
 func (c *Client) req(ctx context.Context, method, p string, q url.Values, body io.Reader, size int64) (*http.Response, error) {
 	c.mu.Lock()
 	base, tok, knownCA := c.cfg.HubURL, c.cfg.Token, c.cfg.CAFingerprint
 	c.mu.Unlock()
+	if err := checkHubURL(base); err != nil {
+		return nil, err
+	}
 	u := strings.TrimRight(base, "/") + p
 	if q != nil {
 		u += "?" + q.Encode()
@@ -1578,6 +1591,9 @@ func (c *Client) claimPair(ctx context.Context, key string) (string, error) {
 	c.mu.Lock()
 	base, hc := c.cfg.HubURL, c.hc
 	c.mu.Unlock()
+	if err := checkHubURL(base); err != nil {
+		return "", err
+	}
 	b, _ := json.Marshal(map[string]string{"Key": key})
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/pair", bytes.NewReader(b))
 	if err != nil {

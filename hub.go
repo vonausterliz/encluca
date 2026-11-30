@@ -190,6 +190,7 @@ func newHub(dir, listen string) (*Hub, error) {
 		return nil, err
 	}
 	h.loadTrash()
+	h.clampVersionsCfgLocked() // prima della pulizia delle versioni, che usa questi valori
 	h.loadVersions()
 	h.gd = newGDrive(h)
 	return h, h.saveCfg()
@@ -475,6 +476,11 @@ func (h *Hub) apiMeta(w http.ResponseWriter, r *http.Request, d *Device) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(b)
 	case http.MethodPut:
+		// i metadati si scrivono una volta sola: a cassaforte già creata non si legge nemmeno il corpo
+		if _, err := os.Stat(h.metaPath()); err == nil {
+			writeErr(w, http.StatusConflict, T("la cassaforte esiste già"))
+			return
+		}
 		b, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 		if err != nil || !json.Valid(b) {
 			writeErr(w, http.StatusBadRequest, T("metadati non validi"))
@@ -482,6 +488,7 @@ func (h *Hub) apiMeta(w http.ResponseWriter, r *http.Request, d *Device) {
 		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		// ricontrollo sotto il lucchetto: due dispositivi possono creare la cassaforte insieme
 		if _, err := os.Stat(h.metaPath()); err == nil {
 			writeErr(w, http.StatusConflict, T("la cassaforte esiste già"))
 			return

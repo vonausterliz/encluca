@@ -23,6 +23,9 @@ import (
 const (
 	defaultVersionsKeep   = 5
 	defaultVersionsMaxAge = 90 // giorni
+	// limiti accettati dalla pagina di amministrazione (e imposti anche a hub-config.json)
+	maxVersionsKeep    = 100
+	maxVersionsAgeDays = 3650
 )
 
 // versionItem descrive una versione conservata. Since e Replaced delimitano il periodo in cui
@@ -54,6 +57,22 @@ func (h *Hub) versionsCfgLocked() VersionsConfig {
 		return VersionsConfig{Keep: defaultVersionsKeep, MaxAgeDays: defaultVersionsMaxAge}
 	}
 	return *h.cfg.Versions
+}
+
+// clampVersionsCfgLocked riporta nei limiti dell'API una configurazione scritta a mano in
+// hub-config.json: un maxAgeDays enorme trabocca nel calcolo della scadenza (int64 in
+// nanosecondi), la scadenza finisce nel futuro e ogni versione conservata verrebbe cancellata.
+func (h *Hub) clampVersionsCfgLocked() {
+	v := h.cfg.Versions
+	if v == nil {
+		return
+	}
+	k := min(max(v.Keep, 0), maxVersionsKeep)
+	a := min(max(v.MaxAgeDays, 0), maxVersionsAgeDays)
+	if k != v.Keep || a != v.MaxAgeDays {
+		h.log.Printf(T("Configurazione delle versioni fuori dai limiti (versioni %d, giorni %d): uso versioni %d, giorni %d"), v.Keep, v.MaxAgeDays, k, a)
+		v.Keep, v.MaxAgeDays = k, a
+	}
 }
 
 func (h *Hub) loadVersions() {
@@ -332,7 +351,7 @@ func (h *Hub) adminVersionsConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body VersionsConfig
-	if err := readBody(r, &body); err != nil || body.Keep < 0 || body.Keep > 100 || body.MaxAgeDays < 0 || body.MaxAgeDays > 3650 {
+	if err := readBody(r, &body); err != nil || body.Keep < 0 || body.Keep > maxVersionsKeep || body.MaxAgeDays < 0 || body.MaxAgeDays > maxVersionsAgeDays {
 		writeErr(w, http.StatusBadRequest, T("valori non validi: versioni da 0 a 100, giorni da 0 a 3650"))
 		return
 	}

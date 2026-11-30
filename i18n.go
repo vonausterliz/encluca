@@ -35,6 +35,9 @@ func T(it string) string {
 }
 
 var enMessages = map[string]string{
+	// valori scritti a mano nei file di configurazione
+	"indirizzo del NAS non sicuro (deve iniziare con https://): abbina di nuovo questo computer":          "insecure NAS address (it must start with https://): pair this computer again",
+	"Configurazione delle versioni fuori dai limiti (versioni %d, giorni %d): uso versioni %d, giorni %d": "Version settings out of range (versions %d, days %d): using versions %d, days %d",
 	// comandi da terminale (cli.go)
 	"il servizio encluca client non è in esecuzione (avvialo prima)":          "the encluca client service is not running (start it first)",
 	"file del token non valido: riavvia il servizio encluca client":           "invalid token file: restart the encluca client service",
