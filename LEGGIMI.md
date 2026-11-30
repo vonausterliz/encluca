@@ -102,7 +102,7 @@ L'API di Google Drive è gratuita e non richiede la fatturazione. L'unico limite
 
 ### 4. Aggiornamenti
 
-- **Computer:** dalla 0.2.0 il client si aggiorna da solo. Controlla le nuove versioni all'avvio e poi ogni 6 ore, e installa **solo rilasci firmati** (firma ed25519 verificata con la chiave incorporata nel programma), mai versioni più vecchie, e **solo a cassaforte chiusa**. Dopo l'installazione il servizio si riavvia da solo. Puoi disattivarlo in *Impostazioni → Aggiornamenti automatici*.
+- **Computer:** dalla 0.2.0 il client si aggiorna da solo. Controlla le nuove versioni all'avvio e poi ogni 6 ore, e installa **solo rilasci firmati** (firma ed25519 verificata con la chiave incorporata nel programma), mai versioni più vecchie, e **solo a cassaforte chiusa**. Dopo l'installazione il servizio si riavvia da solo. Puoi disattivarlo in *Impostazioni → Aggiornamenti automatici*. Il pulsante *Impostazioni → Controlla aggiornamenti* controlla subito, anche con gli aggiornamenti automatici spenti, e installa se la cassaforte è chiusa.
 - **La prima 0.2.0 va installata a mano** su ogni computer, come le versioni precedenti: i client 0.1.x non sanno aggiornarsi.
 - **Dalla 0.2.2 il NAS accetta solo computer con encluca 0.2.2 o successivo.** I computer con la 0.2.x si aggiornano da soli; quelli con la 0.1.x vanno reinstallati a mano. Nella pagina *Dispositivi* del NAS ogni computer mostra la sua versione, e quelli da aggiornare hanno l'etichetta "Da aggiornare".
 - **NAS:** l'hub non si aggiorna da solo. Quando c'è una versione nuova, la sua pagina lo segnala. Per aggiornare: TrueNAS → Apps → encluca → **Stop**, poi **Start**.

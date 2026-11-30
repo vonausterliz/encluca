@@ -687,10 +687,12 @@ func (c *Client) tryBeginUpdate() bool {
 	return true
 }
 
-func (c *Client) tryInstallUpdate() {
+// tryInstallUpdate installa il pacchetto pronto, se c'è e se la cassaforte è chiusa.
+// Restituisce vero se l'installazione è riuscita e il servizio sta per riavviarsi.
+func (c *Client) tryInstallUpdate() bool {
 	staged := c.upd.state().Staged
 	if staged == "" || !c.tryBeginUpdate() {
-		return
+		return false
 	}
 	c.log.Printf(T("Installo l'aggiornamento %s e riavvio il servizio"), staged)
 	if _, _, err := c.upd.install(); err != nil {
@@ -701,13 +703,36 @@ func (c *Client) tryInstallUpdate() {
 		c.updating = false
 		c.mu.Unlock()
 		c.log.Printf(T("Installazione dell'aggiornamento non riuscita: %v"), err)
-		return
+		return false
 	}
 	// updating resta vero: la cassaforte non si apre più fino al riavvio
 	select {
 	case c.restart <- struct{}{}:
 	default:
 	}
+	return true
+}
+
+// CheckUpdateNow è il controllo chiesto dal pulsante "Controlla aggiornamenti". È una richiesta
+// esplicita, quindi vale anche con gli aggiornamenti automatici spenti. Valgono le stesse regole:
+// solo rilasci firmati e installazione solo a cassaforte chiusa e senza operazioni in corso.
+func (c *Client) CheckUpdateNow() (map[string]any, error) {
+	if c.upd == nil {
+		return nil, errors.New(T("aggiornamento automatico non disponibile su questa installazione"))
+	}
+	// nessun limite totale: il download si interrompe da solo se resta fermo (updateStallTimeout)
+	if err := c.upd.check(context.Background()); err != nil {
+		return nil, err
+	}
+	st := c.upd.state()
+	installing := st.Staged != "" && c.tryInstallUpdate()
+	if !installing {
+		st = c.upd.state() // un'installazione fallita scarta il pacchetto e scrive l'errore
+		if st.Error != "" {
+			return nil, errors.New(st.Error)
+		}
+	}
+	return map[string]any{"available": st.Available, "staged": st.Staged, "installing": installing}, nil
 }
 
 const (

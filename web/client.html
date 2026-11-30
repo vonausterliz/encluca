@@ -147,6 +147,7 @@ dialog.inuse li small{color:var(--mute)}
         <select id="langSel"><option value="it">Italiano</option><option value="en">English</option></select>
         <label class="check" style="margin-top:20px"><input type="checkbox" id="auEnable"> Aggiornamenti automatici</label>
         <div id="auInfo" style="color:var(--fg1);margin-top:6px;font-size:13px"></div>
+        <div class="row" style="margin-top:8px"><button class="ghost" id="auCheck">Controlla aggiornamenti</button><span id="auMsg" style="font-size:13px"></span></div>
         <div id="vaultSettings">
         <label for="acMin">Chiudi la cassaforte dopo (minuti senza modifiche, 0 = mai)</label>
         <div class="row"><input id="acMin" type="number" min="0" max="1440" step="1" style="width:120px"><button id="acBtn" class="primary">Salva</button></div>
@@ -218,6 +219,9 @@ const EN = {
  'Aggiornamenti automatici':'Automatic updates','Versione installata: {v}':'Installed version: {v}','Versione disponibile: {v}':'Available version: {v}',
  'Si installa alla chiusura della cassaforte':'It will be installed when the vault is closed','Ultimo controllo: {t}':'Last check: {t}','mai':'never',
  'Si installano solo rilasci firmati e solo a cassaforte chiusa.':'Only signed releases are installed, and only while the vault is closed.',
+ 'Controlla aggiornamenti':'Check for updates','Controllo…':'Checking…','Hai già l\'ultima versione':'You already have the latest version',
+ 'Installo la {v}: il servizio si riavvia':'Installing {v}: the service is restarting',
+ 'Pronta la {v}: chiudi la cassaforte e premi di nuovo "Controlla aggiornamenti"':'{v} is ready: close the vault and press "Check for updates" again',
  // chiusura automatica e file in uso
  'Rimanda':'Postpone','Chiudi prima questi file':'Close these files first',
  'Sono aperti in un programma. Salvali e chiudili, poi riprova. Finché sono aperti la cassaforte non si chiude.':'They are open in a program. Save and close them, then try again. While they are open the vault will not close.',
@@ -446,14 +450,23 @@ function renderUpdate(u){
   const line = (txt, color) => { const d = document.createElement('div'); d.textContent = txt; if(color) d.style.color = color; box.appendChild(d); };
   line(t('Versione installata: {v}', {v: u.current || S.version}));
   if(u.available) line(t('Versione disponibile: {v}', {v: u.available}));
-  if(u.staged) line(t('Si installa alla chiusura della cassaforte'), 'var(--yellow)');
-  if(u.enabled){
-    const lc = (!u.lastCheck || u.lastCheck.startsWith('0001')) ? t('mai') : new Date(u.lastCheck).toLocaleString(LOCALE());
-    line(t('Ultimo controllo: {t}', {t: lc}));
-  }
+  // con gli aggiornamenti automatici spenti il pacchetto pronto si installa solo dal pulsante
+  if(u.staged) line(u.enabled ? t('Si installa alla chiusura della cassaforte') : t('Pronta la {v}: chiudi la cassaforte e premi di nuovo "Controlla aggiornamenti"', {v: u.staged}), 'var(--yellow)');
+  const never = !u.lastCheck || u.lastCheck.startsWith('0001');
+  if(u.enabled || !never) line(t('Ultimo controllo: {t}', {t: never ? t('mai') : new Date(u.lastCheck).toLocaleString(LOCALE())}));
   if(u.error) line(u.error, 'var(--red)');
   line(t('Si installano solo rilasci firmati e solo a cassaforte chiusa.'));
 }
+$('auCheck').onclick = async () => {
+  const btn = $('auCheck'), msg = $('auMsg'); btn.disabled = true; msg.style.color = ''; msg.textContent = t('Controllo…');
+  try{
+    const r = await api('/api/update/check', {});
+    if(r.installing) msg.textContent = t('Installo la {v}: il servizio si riavvia', {v: r.staged});
+    else if(r.staged){ msg.textContent = $('auEnable').checked ? t('Si installa alla chiusura della cassaforte') : t('Pronta la {v}: chiudi la cassaforte e premi di nuovo "Controlla aggiornamenti"', {v: r.staged}); msg.style.color = 'var(--yellow)'; }
+    else msg.textContent = t('Hai già l\'ultima versione');
+  }catch(e){ msg.textContent = e.message; msg.style.color = 'var(--red)'; }
+  btn.disabled = false; refresh();
+};
 $('auEnable').onchange = () => api('/api/autoupdate', {On: $('auEnable').checked}).then(refresh).catch(e => { $('setMsg').textContent = e.message; refresh(); });
 $('massBtn').onclick = () => api('/api/confirm-deletes',{}).then(refresh);
 $('recvMassBtn').onclick = () => { if(confirm(t('Eliminare davvero questi file anche da questo computer?'))) api('/api/confirm-recv-deletes',{}).then(refresh); };

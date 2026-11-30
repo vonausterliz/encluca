@@ -331,3 +331,39 @@ func TestCheckBinaryNameExe(t *testing.T) {
 		t.Fatalf("linux: %s", checkBinName("linux"))
 	}
 }
+
+// Pulsante "Controlla aggiornamenti": controlla subito anche con gli aggiornamenti automatici
+// spenti; installa solo se la cassaforte è chiusa e nessuna operazione è in corso.
+func TestCheckUpdateNow(t *testing.T) {
+	c := newBareClient(t)
+	if _, err := c.CheckUpdateNow(); err == nil {
+		t.Fatal("controllo riuscito senza programma di aggiornamento")
+	}
+	u, f, priv := newTestUpdater(t, "0.2.0")
+	f.release(t, priv, "v0.2.1", "0.2.1", "0.2.1")
+	c.upd = u
+	if err := c.SetAutoUpdate(false); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.busy = "chiusura"
+	c.mu.Unlock()
+	r, err := c.CheckUpdateNow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r["available"] != "0.2.1" || r["installing"] != false || u.state().Staged != "0.2.1" || f.apiCalls.Load() != 1 {
+		t.Fatalf("operazione in corso: %+v, stato %+v", r, u.state())
+	}
+	c.mu.Lock()
+	c.busy = ""
+	c.mu.Unlock()
+	if r, err = c.CheckUpdateNow(); err != nil || r["installing"] != true {
+		t.Fatalf("cassaforte chiusa: %+v %v", r, err)
+	}
+	select {
+	case <-c.restart:
+	default:
+		t.Fatal("nessun riavvio dopo l'installazione")
+	}
+}
