@@ -35,9 +35,12 @@ type testEnv struct {
 	cancel context.CancelFunc
 }
 
-func newTestEnv(t *testing.T) *testEnv {
+func newTestEnv(t *testing.T) *testEnv { return newTestEnvAt(t, t.TempDir()) }
+
+// newTestEnvAt avvia l'hub su una cartella dati già preparata (per esempio un NAS ripopolato).
+func newTestEnvAt(t *testing.T, dir string) *testEnv {
 	env := &testEnv{t: t}
-	h, err := newHub(t.TempDir(), "")
+	h, err := newHub(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

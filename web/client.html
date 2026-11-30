@@ -219,6 +219,7 @@ const EN = {
  'Aggiornamenti automatici':'Automatic updates','Versione installata: {v}':'Installed version: {v}','Versione disponibile: {v}':'Available version: {v}',
  'Si installa alla chiusura della cassaforte':'It will be installed when the vault is closed','Ultimo controllo: {t}':'Last check: {t}','mai':'never',
  'Si installano solo rilasci firmati e solo a cassaforte chiusa.':'Only signed releases are installed, and only while the vault is closed.',
+ 'Creare comunque una cassaforte nuova e vuota?':'Create a new, empty vault anyway?',
  'Controlla aggiornamenti':'Check for updates','Controllo…':'Checking…','Hai già l\'ultima versione':'You already have the latest version',
  'Installo la {v}: il servizio si riavvia':'Installing {v}: the service is restarting',
  'Pronta la {v}: chiudi la cassaforte e premi di nuovo "Controlla aggiornamenti"':'{v} is ready: close the vault and press "Check for updates" again',
@@ -248,7 +249,7 @@ async function api(path, body){
   const r = await fetch(path, body === undefined ? {headers:h} : {method:'POST', headers:{...h,'Content-Type':'application/json','X-Encluca':'1'}, body:JSON.stringify(body)});
   const j = await r.json().catch(()=>({}));
   if(r.status === 403 && j.reload){ location.reload(); }
-  if(!r.ok){ const e = new Error(j.error || (t('errore') + ' ' + r.status)); e.inUse = j.inUse; throw e; }
+  if(!r.ok){ const e = new Error(j.error || (t('errore') + ' ' + r.status)); e.inUse = j.inUse; e.prevVault = j.prevVault; throw e; }
   return j;
 }
 function when(x){ if(!x || x.startsWith('0001')) return t('mai'); const d=new Date(x); const s=(Date.now()-d)/1000;
@@ -336,7 +337,7 @@ function render(){
   for(const c of (s.conflicts||[])) items.push(['', t('Conflitto: la tua versione è salvata come “{f}”', {f:c})]);
   for(const p of (s.problems||[])) items.push(['warn-text', p]);
   // avvisi senza un riquadro proprio nella pagina (il testo arriva già tradotto dal servizio)
-  for(const a of (s.alerts||[])) if(a.id==='offline' || a.id==='backup' || a.id==='updateVerify' || a.id.startsWith('update-')) items.push([a.level==='warn' ? 'warn-text' : '', a.text]);
+  for(const a of (s.alerts||[])) if(a.id==='offline' || a.id==='backup' || a.id==='updateVerify' || a.id==='prevVault' || a.id.startsWith('update-')) items.push([a.level==='warn' ? 'warn-text' : '', a.text]);
   if(s.open && ac.error) items.push(['warn-text', t('Chiusura automatica non riuscita: {e}', {e:ac.error})]);
   $('alerts').innerHTML = '';
   if(!items.length && !(s.renames||[]).length && !s.massDelete && !s.massRecvDelete){ const li=document.createElement('li'); li.className='empty'; li.textContent=t('Nessun avviso.'); $('alerts').append(li); }
@@ -392,7 +393,15 @@ $('openBtn').onclick = async () => {
   if(creating && [...$('pw').value].length < PW_MIN){ $('doorMsg').textContent=t('Troppo corta: almeno {n} caratteri', {n:PW_MIN}); return; }
   if(creating && $('pw').value !== $('pw2').value){ $('doorMsg').textContent=t('Le due password non coincidono.'); return; }
   busy($('openBtn'),true); $('doorMsg').textContent = creating ? t('Creazione…') : t('Apertura…');
-  try{ await api(creating ? '/api/create' : '/api/open', {Password:$('pw').value}); $('pw').value=''; $('pw2').value=''; updMeter(); $('doorMsg').textContent=''; }
+  try{
+    const body = {Password:$('pw').value};
+    try{ await api(creating ? '/api/create' : '/api/open', body); }
+    catch(e){
+      // NAS senza cassaforte, ma questo PC ha la copia di quella del NAS precedente: serve conferma
+      if(!(creating && e.prevVault && confirm(e.message + '\n\n' + t('Creare comunque una cassaforte nuova e vuota?')))) throw e;
+      await api('/api/create', {...body, Force:true});
+    }
+    $('pw').value=''; $('pw2').value=''; updMeter(); $('doorMsg').textContent=''; }
   catch(e){ $('doorMsg').textContent=e.message; } busy($('openBtn'),false); refresh(); };
 $('pw').addEventListener('keydown', e => { if(e.key==='Enter' && $('pw2').classList.contains('hidden')) $('openBtn').click(); });
 async function doClose(){ busy($('closeBtn'),true); $('doorMsg').textContent=t('Chiusura…');

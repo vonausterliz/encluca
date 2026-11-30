@@ -153,6 +153,7 @@ func runCLI(cmd string, args []string) error {
 	data := fs.String("data", envOr("ENCLUCA_DATA", defaultClientDir()), "cartella dati del client")
 	asJSON := fs.Bool("json", false, "stato in formato JSON (solo status)")
 	name := fs.String("name", "", "nome di questo computer (solo pair)")
+	force := fs.Bool("force", false, "crea una cassaforte nuova anche se questo computer ha la copia di quella del NAS precedente (solo create)")
 	fs.Parse(args)
 
 	cc, err := cliConnect(*data)
@@ -213,7 +214,7 @@ func runCLI(cmd string, args []string) error {
 				return errors.New(T("le due password non coincidono"))
 			}
 		}
-		if err := cc.call("/api/create", map[string]string{"Password": pw}, nil); err != nil {
+		if err := cc.call("/api/create", map[string]any{"Password": pw, "Force": *force}, nil); err != nil {
 			return err
 		}
 		fmt.Println(T("Cassaforte creata"))
@@ -325,5 +326,5 @@ func printStatus(st map[string]any) {
 
 // alertOwnLine: avvisi mostrati come riga a sé (gli altri hanno già una sezione propria).
 func alertOwnLine(id string) bool {
-	return id == "offline" || id == "backup" || id == "updateVerify" || strings.HasPrefix(id, "update-")
+	return id == "offline" || id == "backup" || id == "updateVerify" || id == "prevVault" || strings.HasPrefix(id, "update-")
 }

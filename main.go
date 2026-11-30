@@ -284,6 +284,11 @@ func (c *Client) uiHandlerToken(uiAddr, uiToken string) http.Handler {
 				writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "inUse": iu.Files})
 				return
 			}
+			var pv *prevVaultError
+			if errors.As(err, &pv) {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "prevVault": true})
+				return
+			}
 			if err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
@@ -296,7 +301,7 @@ func (c *Client) uiHandlerToken(uiAddr, uiToken string) http.Handler {
 	}
 	type body struct {
 		Password, Code, HubURL, Name, Dir, Path, Lang string
-		On                                            bool
+		On, Force                                     bool
 		Minutes, Offline, Backup                      int
 	}
 	parse := func(r *http.Request) body {
@@ -309,7 +314,7 @@ func (c *Client) uiHandlerToken(uiAddr, uiToken string) http.Handler {
 		b := parse(r)
 		return nil, c.Pair(b.Code, b.HubURL, b.Name)
 	}))
-	mux.HandleFunc("/api/create", post(func(r *http.Request) (any, error) { return nil, c.CreateVault(parse(r).Password) }))
+	mux.HandleFunc("/api/create", post(func(r *http.Request) (any, error) { b := parse(r); return nil, c.CreateVaultForce(b.Password, b.Force) }))
 	mux.HandleFunc("/api/open", post(func(r *http.Request) (any, error) { return nil, c.Open(parse(r).Password) }))
 	mux.HandleFunc("/api/close", post(func(r *http.Request) (any, error) { return nil, c.Close() }))
 	mux.HandleFunc("/api/openfolder", post(func(r *http.Request) (any, error) { return nil, c.OpenFolder() }))

@@ -73,6 +73,10 @@ type clientConfig struct {
 	AlertBackupHours  *int `json:"alertBackupHours,omitempty"`
 	// CloseOnLock: chiusura al blocco dello schermo o alla sospensione (nil = attiva)
 	CloseOnLock *bool `json:"closeOnLock,omitempty"`
+	// PrevVault: archivio (nas-precedente-…) con la copia cifrata completa della cassaforte del
+	// NAS precedente. Finché il NAS attuale non ha una cassaforte, la pagina avvisa e "Crea la
+	// cassaforte" chiede conferma: quella copia può ripopolare un NAS nuovo (LEGGIMI).
+	PrevVault string `json:"prevVault,omitempty"`
 	// TrayAutostart: l'avvio automatico dell'icona è già stato creato (non si ricrea)
 	TrayAutostart bool `json:"trayAutostart,omitempty"`
 	// TrayOff: l'utente non vuole l'icona nella barra (il servizio non la avvia)
@@ -118,8 +122,14 @@ type Client struct {
 	hc     *http.Client
 	wake   chan struct{}
 
-	online    bool
-	revoked   bool
+	online  bool
+	revoked bool
+	// hubGen cambia quando Pair passa a un altro NAS e azzera lo stato: una risposta del NAS
+	// precedente arrivata dopo (attesa lunga di /changes) va scartata, altrimenti il suo seq
+	// finirebbe nello stato nuovo e il client salterebbe dei file del NAS nuovo
+	hubGen uint64
+	// pullAbort interrompe la richiesta /changes in corso (cambio di NAS: si riparte subito)
+	pullAbort context.CancelFunc
 	lastErr   string
 	lastSync  time.Time
 	conflicts []string
@@ -1159,15 +1169,21 @@ func (c *Client) pullLoop(ctx context.Context) {
 			continue
 		}
 		c.mu.Lock()
-		since := c.st.Seq
+		since, gen := c.st.Seq, c.hubGen
 		c.mu.Unlock()
 		var res struct {
 			Seq     int64    `json:"seq"`
 			Entries []*Entry `json:"entries"`
 		}
 		rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		c.mu.Lock()
+		c.pullAbort = cancel
+		c.mu.Unlock()
 		err := c.getJSON(rctx, "/api/v1/changes", url.Values{"since": {strconv.FormatInt(since, 10)}, "wait": {"25"}}, &res)
 		cancel()
+		if err == nil && !c.sameHub(gen) {
+			continue // risposta del NAS precedente: lo stato è già del NAS nuovo
+		}
 		if err != nil {
 			select {
 			case <-ctx.Done():
@@ -1214,13 +1230,19 @@ func (c *Client) pullLoop(ctx context.Context) {
 			c.mu.Unlock()
 		}
 		for _, e := range res.Entries {
+			if !c.sameHub(gen) {
+				ok = false
+				break
+			}
 			if err := c.syncEntry(ctx, e); err != nil {
 				c.log.Printf(T("Sincronizzazione interrotta: %v"), err)
 				ok = false
 				break
 			}
 			c.mu.Lock()
-			c.st.Seq = e.Seq
+			if c.hubGen == gen {
+				c.st.Seq = e.Seq
+			}
 			if c.recvProg != nil {
 				c.recvProg.Done++
 				c.recvProg.DoneBytes += e.Size
@@ -1231,7 +1253,7 @@ func (c *Client) pullLoop(ctx context.Context) {
 		c.recvProg = nil
 		c.mu.Unlock()
 		c.mu.Lock()
-		if ok {
+		if ok && c.hubGen == gen {
 			c.st.Seq = max(c.st.Seq, res.Seq)
 			c.lastSync = time.Now()
 		}
@@ -1689,9 +1711,11 @@ func (c *Client) Pair(code, hubURL, name string) error {
 	}
 	c.mu.Lock()
 	if old.Fingerprint != pc.Fingerprint {
-		// nuovo NAS: si riparte da zero con la copia locale. Le modifiche mai arrivate al NAS
-		// precedente non si buttano: copia cifrata, stato e metadati vanno in un archivio
-		if n := c.pendingLocked(); n > 0 {
+		// nuovo NAS: si riparte da zero con la copia locale. La copia cifrata non si butta mai:
+		// è una copia completa della cassaforte e, se il NAS precedente si è rotto, può
+		// ripopolare quello nuovo (LEGGIMI, "Se il NAS si rompe"). Va in un archivio con stato,
+		// configurazione e metadati (senza i metadati non si decifra). Si sposta, non si copia.
+		if n := c.pendingLocked(); n > 0 || hasFiles(c.mirrorDir()) {
 			arch := filepath.Join(c.dir, "nas-precedente-"+time.Now().Format("20060102-150405"))
 			if err := os.MkdirAll(arch, 0o700); err == nil {
 				os.Rename(c.mirrorDir(), filepath.Join(arch, "mirror"))
@@ -1699,12 +1723,20 @@ func (c *Client) Pair(code, hubURL, name string) error {
 				saveJSON(filepath.Join(arch, "config.json"), &old)
 				if oldMeta != nil {
 					writeFileAtomic(filepath.Join(arch, "vault-meta.json"), oldMeta, 0o600)
+					c.cfg.PrevVault = arch
 				}
-				c.log.Printf(T("ATTENZIONE: %d modifiche non erano ancora arrivate al NAS precedente: conservate (cifrate) in %s"), n, arch)
+				if n > 0 {
+					c.log.Printf(T("ATTENZIONE: %d modifiche non erano ancora arrivate al NAS precedente: conservate (cifrate) in %s"), n, arch)
+				}
+				c.log.Printf(T("Copia cifrata della cassaforte del NAS precedente conservata in %s (si può cancellare quando non serve più)"), arch)
 			}
 		}
 		os.RemoveAll(c.mirrorDir())
 		os.MkdirAll(c.mirrorDir(), 0o700)
+		c.hubGen++
+		if c.pullAbort != nil {
+			c.pullAbort() // l'attesa in corso è verso il NAS precedente
+		}
 		c.st = clientState{Files: map[string]*fstate{}}
 		c.saveState()
 		if meta == nil {
@@ -1722,7 +1754,54 @@ func (c *Client) Pair(code, hubURL, name string) error {
 	return err
 }
 
-func (c *Client) CreateVault(password string) error {
+func (c *Client) sameHub(gen uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hubGen == gen
+}
+
+// hasFiles dice se nella cartella (o nelle sottocartelle) c'è almeno un file.
+func hasFiles(dir string) bool {
+	found := false
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+// prevVaultLocked restituisce l'archivio con la copia della cassaforte del NAS precedente, se
+// esiste ancora e il NAS attuale non ha (ancora) una cassaforte (c.mu già preso).
+func (c *Client) prevVaultLocked() string {
+	p := c.cfg.PrevVault
+	if p == "" {
+		return ""
+	}
+	if _, err := os.Stat(c.metaCache()); err == nil {
+		return "" // il NAS ha una cassaforte (ripopolato, o creata con conferma)
+	}
+	if !hasFiles(filepath.Join(p, "mirror")) {
+		return "" // archivio cancellato o svuotato (usato per ripopolare il NAS)
+	}
+	return p
+}
+
+// prevVaultError: "Crea la cassaforte" su un NAS senza cassaforte mentre questo computer ha la
+// copia di quella del NAS precedente. Serve una conferma esplicita.
+type prevVaultError struct{ path string }
+
+func (e *prevVaultError) Error() string {
+	return fmt.Sprintf(T("questo computer ha la copia completa della cassaforte del NAS precedente in %s: se questo NAS sostituisce quello vecchio, ripopolalo con quella copia (LEGGIMI, \"Se il NAS si rompe\"). Crea una cassaforte nuova solo se è proprio quello che vuoi"), e.path)
+}
+
+func (c *Client) CreateVault(password string) error { return c.CreateVaultForce(password, false) }
+
+// CreateVaultForce crea la cassaforte; con force=false si rifiuta se questo computer ha la
+// copia della cassaforte del NAS precedente (vedi prevVaultLocked).
+func (c *Client) CreateVaultForce(password string, force bool) error {
 	if len([]rune(password)) < minPasswordLen {
 		return fmt.Errorf(T("la password deve avere almeno %d caratteri"), minPasswordLen)
 	}
@@ -1734,6 +1813,14 @@ func (c *Client) CreateVault(password string) error {
 	}
 	if m != nil {
 		return errors.New(T("la cassaforte esiste già: usa Apri"))
+	}
+	if !force {
+		c.mu.Lock()
+		p := c.prevVaultLocked()
+		c.mu.Unlock()
+		if p != "" {
+			return &prevVaultError{path: p}
+		}
 	}
 	salt := randPassword(32)
 	cip, err := rcrypt.New(password, salt)

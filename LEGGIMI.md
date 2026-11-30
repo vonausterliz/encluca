@@ -133,6 +133,21 @@ Per un singolo file: in *File della cassaforte* (se hai attivato l'esplorazione)
 
 Le versioni stanno solo sul NAS, non nel backup su Drive, e occupano spazio sul NAS: lo vedi in *Impostazioni*.
 
+## Se il NAS si rompe
+
+I file non stanno solo sul NAS. Ogni computer ne ha una **copia cifrata completa**, la cartella `mirror` nella sua cartella dati (vedi *Dove stanno i file*). Il backup su Google Drive ne ha un'altra. Una qualunque delle due basta per rimettere in piedi un NAS nuovo, con la stessa password di sempre.
+
+1. **Non creare una cassaforte nuova** sul NAS nuovo. Se un computer è già stato abbinato al NAS nuovo, la sua copia non è persa: dalla 0.2.17 viene spostata in `nas-precedente-<data>/` nella cartella dati, e la pagina del computer lo segnala negli avvisi.
+2. Installa il NAS nuovo (sezione *1. NAS*), ma **prima di avviarlo** metti nella sua cartella dati (`/mnt/tank/encluca/data`):
+   - la cartella **`vault`**, presa da una di queste fonti:
+     - un computer: la cartella `mirror` della cartella dati del client, copiata e rinominata `vault`. Se il computer è già stato abbinato al NAS nuovo, si trova in `nas-precedente-<data>/mirror`. **Meglio la copia del computer usato per ultimo:** contiene anche le modifiche che non erano ancora arrivate al NAS;
+     - Google Drive: la cartella `Encluca/vault`, per esempio con `rclone copy gdrive:Encluca/vault ./vault`.
+   - il file **`vault-meta.json`**: sul computer sta nella cartella dati (o in `nas-precedente-<data>/`); su Google Drive si chiama `encluca-vault.json` e va rinominato. Senza questo file la password da sola non basta.
+3. Avvia il NAS. Nel suo registro compare "Indice ricostruito: N file".
+4. Su ogni computer: **Collega a un altro NAS** con un codice nuovo del NAS nuovo, poi **Apri** con la password di sempre. I file tornano da soli.
+5. Dalla pagina del NAS ricollega Google Drive (sezione *3*). La password admin, le versioni precedenti e il cestino stavano sul NAS vecchio e non tornano. Su Drive restano le copie in `_versioni`.
+6. Quando tutti i computer sono a posto, puoi cancellare le cartelle `nas-precedente-…`.
+
 ## ⚠️ La password
 
 **Non è recuperabile.** Se la perdi, i dati sono illeggibili per sempre, sia sul NAS sia su Google Drive. Conservala in un password manager e, se vuoi, su carta in un posto sicuro.

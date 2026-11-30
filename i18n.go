@@ -35,6 +35,11 @@ func T(it string) string {
 }
 
 var enMessages = map[string]string{
+	// copia della cassaforte del NAS precedente (riabbinamento a un NAS nuovo)
+	"Copia cifrata della cassaforte del NAS precedente conservata in %s (si può cancellare quando non serve più)":                                                                                                                                                   "Encrypted copy of the previous NAS's vault kept in %s (you can delete it when no longer needed)",
+	"Il NAS non ha ancora una cassaforte, ma questo computer ha la copia completa di quella del NAS precedente in %s. Se questo NAS sostituisce quello vecchio, ripopolalo con questa copia prima di creare una cassaforte nuova (LEGGIMI, \"Se il NAS si rompe\")": "The NAS has no vault yet, but this computer has a complete copy of the previous NAS's vault in %s. If this NAS replaces the old one, repopulate it with this copy before creating a new vault (README, \"If the NAS breaks\")",
+	"questo computer ha la copia completa della cassaforte del NAS precedente in %s: se questo NAS sostituisce quello vecchio, ripopolalo con quella copia (LEGGIMI, \"Se il NAS si rompe\"). Crea una cassaforte nuova solo se è proprio quello che vuoi":          "this computer has a complete copy of the previous NAS's vault in %s: if this NAS replaces the old one, repopulate it with that copy (README, \"If the NAS breaks\"). Create a new vault only if that is really what you want",
+	"crea una cassaforte nuova anche se questo computer ha la copia di quella del NAS precedente (solo create)":                                                                                                                                                     "create a new vault even if this computer has a copy of the previous NAS's vault (create only)",
 	// valori scritti a mano nei file di configurazione
 	"indirizzo del NAS non sicuro (deve iniziare con https://): abbina di nuovo questo computer":          "insecure NAS address (it must start with https://): pair this computer again",
 	"Configurazione delle versioni fuori dai limiti (versioni %d, giorni %d): uso versioni %d, giorni %d": "Version settings out of range (versions %d, days %d): using versions %d, days %d",
