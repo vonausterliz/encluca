@@ -88,7 +88,7 @@ func (d *fakeDrive) serve(w http.ResponseWriter, r *http.Request) {
 			if f.Trashed && strings.Contains(q, "trashed = false") {
 				continue
 			}
-			out = append(out, map[string]string{"id": f.ID, "name": f.Name})
+			out = append(out, map[string]string{"id": f.ID, "name": f.Name, "mimeType": f.Mime})
 		}
 		d.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{"files": out})
@@ -103,6 +103,10 @@ func (d *fakeDrive) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		switch r.Method {
 		case http.MethodGet:
+			if r.URL.Query().Get("alt") == "media" {
+				w.Write(f.Data)
+				return
+			}
 			json.NewEncoder(w).Encode(map[string]any{"id": f.ID, "trashed": false})
 		case http.MethodDelete:
 			delete(d.files, id)

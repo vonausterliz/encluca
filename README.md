@@ -20,6 +20,7 @@ Un solo programma per Linux, macOS, Windows e TrueNAS. Niente componenti da inst
 - **Decifri solo quando serve.** Apri la cassaforte, lavori nella cartella `Encluca - APERTA`, la chiudi. A quel punto sul disco resta solo il cifrato.
 - **Funziona anche senza NAS.** Ogni modifica viene cifrata subito sul PC e inviata al NAS appena torna raggiungibile. Gli altri computer si allineano da soli.
 - **Nessuna modifica va persa.** Se due PC modificano lo stesso file mentre sono scollegati, una delle due versioni viene salvata come copia `(conflitto …)`.
+- **Una copia che il NAS non può toccare.** Con un pulsante, ogni computer copia la cassaforte cifrata su un disco USB. Se il NAS si rompe, lo ripopoli con un pulsante da un computer o dal backup su Drive.
 - **Backup che non replica gli errori.** Su Google Drive i file modificati o cancellati finiscono in `_versioni/<data>` invece di sparire.
 - **Formato aperto.** I file sono nel formato di [rclone crypt](https://rclone.org/crypt/): anche senza encluca puoi sempre recuperarli con `rclone`.
 

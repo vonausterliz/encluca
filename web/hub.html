@@ -218,6 +218,12 @@
             <p style="margin-top:16px">Apri <a id="gdUrl" target="_blank" rel="noopener"></a> da qualunque dispositivo e inserisci il codice:</p>
             <div class="big" id="gdCode"></div>
           </div>
+          <div id="gdRestore" class="hidden" style="margin-top:18px">
+            <p><b>NAS nuovo?</b> Se questo NAS sostituisce uno che si è rotto, puoi ripopolarlo dal backup su Drive. Serve lo stesso Client ID OAuth usato dal NAS precedente: con uno nuovo l'app non vede i vecchi file.</p>
+            <button id="gdRestoreBtn" class="primary">Ripristina da Google Drive</button>
+          </div>
+          <div id="gdRestoreProg"></div>
+          <div class="msg" id="gdRestoreMsg"></div>
           <div class="msg" id="gdMsg"></div>
         </div>
       </div>
@@ -333,6 +339,11 @@ const EN = {
  'Cartella vuota.':'Empty folder.','{n} file':'{n} files','Scarica':'Download',"{n} elementi non decifrabili (salvati con un'altra password?).":'{n} items cannot be decrypted (saved with another password?).',
  'Decifratura…':'Decrypting…','File danneggiato o non decifrabile.':'File damaged or cannot be decrypted.','Sblocco in corso…':'Unlocking…',
  'password errata':'wrong password','metadati non validi':'invalid metadata','{n} min fa':'{n} min ago','{n} ore fa':'{n} hours ago','{n} giorni fa':'{n} days ago',
+ // ripristino da Drive
+ 'NAS nuovo?':'New NAS?',
+ "Se questo NAS sostituisce uno che si è rotto, puoi ripopolarlo dal backup su Drive. Serve lo stesso Client ID OAuth usato dal NAS precedente: con uno nuovo l'app non vede i vecchi file.":'If this NAS replaces one that broke, you can repopulate it from the Drive backup. It needs the same OAuth Client ID used by the previous NAS: with a new one the app cannot see the old files.',
+ 'Ripristina da Google Drive':'Restore from Google Drive','Ripristino da Google Drive':'Restoring from Google Drive',
+ 'Scaricare dal backup su Google Drive la cassaforte e ripopolare questo NAS?':'Download the vault from the Google Drive backup and repopulate this NAS?',
 };
 async function api(path, body, method){
   const opt = {headers:{'X-Encluca':'1','Content-Type':'application/json'}};
@@ -425,6 +436,11 @@ async function refresh(){
   if(g.pending){ $('gdUrl').href = g.pending.url; $('gdUrl').textContent = g.pending.url; $('gdCode').textContent = g.pending.userCode; }
   const gp = $('gdProg'); gp.innerHTML = '';
   if(g.running && g.progress && g.progress.total) gp.append(progHTML(t('Caricamento su Google Drive'), g.progress));
+  // ripristino di un NAS nuovo dal backup: solo senza cassaforte e senza file
+  $('gdRestore').classList.toggle('hidden', !(g.authorized && !s.vaultCreated && !s.files && !g.restoring));
+  const rp = $('gdRestoreProg'); rp.innerHTML = '';
+  if(g.restoring) rp.append(progHTML(t('Ripristino da Google Drive'), g.progress || {done:0,total:0}));
+  const rm = $('gdRestoreMsg'); rm.textContent = g.restoreError || g.restoreInfo || ''; rm.style.color = g.restoreError ? 'var(--red)' : '';
   if(s.lang && s.lang !== LANG) setLangUI(s.lang);
   renderBrowseState(s);
   $('log').textContent = s.log.join('\n');
@@ -492,6 +508,10 @@ const gdBody = () => ({clientId:$('gdId').value, clientSecret:$('gdSecret').valu
 $('gdSave').onclick = async () => { try{ await api('/admin/api/gdrive/config', gdBody()); $('gdSecret').value=''; $('gdMsg').textContent=t('Impostazioni salvate.'); filled=false; refresh(); }catch(e){ $('gdMsg').textContent=e.message; } };
 $('gdAuth').onclick = async () => { try{ await api('/admin/api/gdrive/config', gdBody()); $('gdSecret').value=''; await api('/admin/api/gdrive/auth', {}); $('gdMsg').textContent=''; refresh(); }catch(e){ $('gdMsg').textContent=e.message; } };
 $('gdRun').onclick = async () => { try{ await api('/admin/api/gdrive/run', {}); $('gdMsg').textContent=t('Backup avviato.'); refresh(); }catch(e){ $('gdMsg').textContent=e.message; } };
+$('gdRestoreBtn').onclick = async () => {
+  if(!confirm(t('Scaricare dal backup su Google Drive la cassaforte e ripopolare questo NAS?'))) return;
+  try{ await api('/admin/api/gdrive/restore', {}); refresh(); }catch(e){ $('gdRestoreMsg').textContent = e.message; $('gdRestoreMsg').style.color = 'var(--red)'; }
+};
 $('gdOff').onclick = async () => { if(confirm(t('Scollegare Google Drive? I file già caricati restano su Drive.'))){ await api('/admin/api/gdrive/disconnect', {}); refresh(); } };
 
 // ---------- esplorazione della cassaforte (decifratura nel browser) ----------

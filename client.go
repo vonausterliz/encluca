@@ -77,6 +77,12 @@ type clientConfig struct {
 	// NAS precedente. Finché il NAS attuale non ha una cassaforte, la pagina avvisa e "Crea la
 	// cassaforte" chiede conferma: quella copia può ripopolare un NAS nuovo (LEGGIMI).
 	PrevVault string `json:"prevVault,omitempty"`
+	// RestoringFrom: archivio da cui è in corso (o si è interrotto) il ripristino del NAS
+	// (hubrestore.go). Si azzera quando il ripristino finisce.
+	RestoringFrom string `json:"restoringFrom,omitempty"`
+	// copia su disco esterno (extcopy.go): ultima cartella scelta e ultima copia riuscita
+	ExtCopyDir string    `json:"extCopyDir,omitempty"`
+	ExtCopyAt  time.Time `json:"extCopyAt,omitempty"`
 	// TrayAutostart: l'avvio automatico dell'icona è già stato creato (non si ricrea)
 	TrayAutostart bool `json:"trayAutostart,omitempty"`
 	// TrayOff: l'utente non vuole l'icona nella barra (il servizio non la avvia)
@@ -172,6 +178,9 @@ type Client struct {
 	backup       *backupInfo // stato del backup Drive dal NAS (nil = sconosciuto o hub senza l'API)
 	updatedTo    string      // versione installata dall'ultimo aggiornamento automatico
 	updatedAt    time.Time
+
+	hubRest hubRestoreState // ripristino del NAS da questo computer (hubrestore.go)
+	extCopy extCopyState    // copia su disco esterno (extcopy.go)
 
 	loops sync.WaitGroup // cicli in background avviati da run (i test li aspettano prima di pulire)
 
@@ -1794,7 +1803,7 @@ func (c *Client) prevVaultLocked() string {
 type prevVaultError struct{ path string }
 
 func (e *prevVaultError) Error() string {
-	return fmt.Sprintf(T("questo computer ha la copia completa della cassaforte del NAS precedente in %s: se questo NAS sostituisce quello vecchio, ripopolalo con quella copia (LEGGIMI, \"Se il NAS si rompe\"). Crea una cassaforte nuova solo se è proprio quello che vuoi"), e.path)
+	return fmt.Sprintf(T("questo computer ha la copia completa della cassaforte del NAS precedente in %s: se questo NAS sostituisce quello vecchio, usa \"Ripristina il NAS da questo computer\" (LEGGIMI, \"Se il NAS si rompe\"). Crea una cassaforte nuova solo se è proprio quello che vuoi"), e.path)
 }
 
 func (c *Client) CreateVault(password string) error { return c.CreateVaultForce(password, false) }
@@ -2140,6 +2149,7 @@ func (c *Client) Status() map[string]any {
 		"log": c.log.Lines(), "update": c.updateStatusLocked(), "caKnown": c.cfg.CAFingerprint != "",
 		"autoClose": c.autoCloseStatusLocked(time.Now()),
 		"alerts":    c.alertsLocked(time.Now()), "alertCfg": c.alertCfgLocked(), "closeOnLock": c.closeOnLockLocked(), "exe": updateExePath(), "tray": !c.cfg.TrayOff,
+		"hubRestore": c.hubRestoreStatusLocked(), "extCopy": c.extCopyStatusLocked(),
 	}
 }
 

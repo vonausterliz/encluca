@@ -73,7 +73,11 @@ type GDrive struct {
 	lastInfo  string
 	pending   map[string]any // autorizzazione in corso (device flow)
 	verFolder string         // cartella versioni del giro corrente
-	httpc     *http.Client
+	// ripristino da Drive di un NAS nuovo (gdrive_restore.go): durante il ripristino il backup è fermo
+	restoring   bool
+	restoreErr  string
+	restoreInfo string
+	httpc       *http.Client
 }
 
 const (
@@ -146,6 +150,7 @@ func (g *GDrive) status() map[string]any {
 		"folderName": c.FolderName, "retentionDays": c.RetentionDays, "intervalMin": c.IntervalMin,
 		"clientId": c.ClientID, "running": g.running, "progress": g.prog.snapshot(), "lastRun": g.lastRun, "lastOK": g.lastOK,
 		"lastError": g.lastErr, "lastInfo": g.lastInfo, "pending": g.pending, "dirty": g.dirty,
+		"restoring": g.restoring, "restoreError": g.restoreErr, "restoreInfo": g.restoreInfo,
 	}
 }
 
@@ -173,7 +178,16 @@ func (g *GDrive) loop(ctx context.Context) {
 		if c.RefreshToken == "" {
 			continue
 		}
+		if _, err := os.Stat(g.h.metaPath()); err != nil {
+			// niente cassaforte, niente da salvare. Soprattutto: su un NAS nuovo appena collegato
+			// a Drive il backup non deve creare una cartella vuota accanto a quella da ripristinare
+			continue
+		}
 		g.mu.Lock()
+		if g.restoring {
+			g.mu.Unlock()
+			continue
+		}
 		due := manual ||
 			(g.dirty && time.Since(g.lastChg) > 60*time.Second) ||
 			time.Since(g.lastRun) > time.Duration(c.IntervalMin)*time.Minute
@@ -814,6 +828,10 @@ func (g *GDrive) apiAuth(w http.ResponseWriter, r *http.Request) {
 func (g *GDrive) apiRun(w http.ResponseWriter, r *http.Request) {
 	if g.cfg().RefreshToken == "" {
 		writeErr(w, http.StatusBadRequest, T("Google Drive non è ancora autorizzato"))
+		return
+	}
+	if _, err := os.Stat(g.h.metaPath()); err != nil {
+		writeErr(w, http.StatusBadRequest, T("il NAS non ha ancora una cassaforte: non c'è niente da salvare"))
 		return
 	}
 	g.kick()

@@ -325,6 +325,8 @@ func (c *Client) uiHandlerToken(uiAddr, uiToken string) http.Handler {
 	mux.HandleFunc("/api/workdir", post(func(r *http.Request) (any, error) { return nil, c.SetWorkDir(parse(r).Dir) }))
 	mux.HandleFunc("/api/update/check", post(func(r *http.Request) (any, error) { return c.CheckUpdateNow() }))
 	mux.HandleFunc("/api/autoupdate", post(func(r *http.Request) (any, error) { return nil, c.SetAutoUpdate(parse(r).On) }))
+	mux.HandleFunc("/api/extcopy", post(func(r *http.Request) (any, error) { return nil, c.StartExtCopy(parse(r).Dir) }))
+	mux.HandleFunc("/api/restore-hub", post(func(r *http.Request) (any, error) { return nil, c.RestoreHub() }))
 	mux.HandleFunc("/api/sync", post(func(r *http.Request) (any, error) { return c.SyncNow() }))
 	mux.HandleFunc("/api/autoclose", post(func(r *http.Request) (any, error) { return nil, c.SetAutoClose(parse(r).Minutes) }))
 	mux.HandleFunc("/api/tray", post(func(r *http.Request) (any, error) { return nil, c.SetTray(parse(r).On) }))

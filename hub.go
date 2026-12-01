@@ -1114,6 +1114,7 @@ func (h *Hub) handler() http.Handler {
 	mux.HandleFunc("/admin/api/gdrive/auth", h.withAdmin(h.gd.apiAuth))
 	mux.HandleFunc("/admin/api/gdrive/run", h.withAdmin(h.gd.apiRun))
 	mux.HandleFunc("/admin/api/gdrive/disconnect", h.withAdmin(h.gd.apiDisconnect))
+	mux.HandleFunc("/admin/api/gdrive/restore", h.withAdmin(h.gd.apiRestore))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)

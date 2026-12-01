@@ -67,8 +67,11 @@ func (c *Client) alertsLocked(now time.Time) []alert {
 	if c.cip == nil && c.st.Open {
 		add("staleOpen", "warn", T("La cassaforte è rimasta aperta dopo un riavvio: aprila con la password e poi chiudila"), time.Time{})
 	}
+	if at := c.cfg.ExtCopyAt; !at.IsZero() && now.Sub(at) > extCopyRemind {
+		add("extCopy", "info", fmt.Sprintf(T("L'ultima copia su disco esterno è di %s fa: collega il disco e premi \"Copia su disco esterno\""), humanDur(now.Sub(at))), time.Time{})
+	}
 	if p := c.prevVaultLocked(); p != "" {
-		add("prevVault", "warn", fmt.Sprintf(T("Il NAS non ha ancora una cassaforte, ma questo computer ha la copia completa di quella del NAS precedente in %s. Se questo NAS sostituisce quello vecchio, ripopolalo con questa copia prima di creare una cassaforte nuova (LEGGIMI, \"Se il NAS si rompe\")"), p), time.Time{})
+		add("prevVault", "warn", fmt.Sprintf(T("Il NAS non ha ancora una cassaforte, ma questo computer ha la copia completa di quella del NAS precedente in %s. Se questo NAS sostituisce quello vecchio, premi \"Ripristina il NAS da questo computer\" prima di creare una cassaforte nuova (LEGGIMI, \"Se il NAS si rompe\")"), p), time.Time{})
 	}
 	if c.incompat != "" {
 		add("incompatible", "warn", c.incompat, time.Time{})

@@ -50,6 +50,7 @@ dialog.inuse li small{color:var(--mute)}
   <nav class="sidenav" aria-label="Sezioni">
     <a href="#door"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 10V7a6 6 0 0 1 12 0v3h1a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1zm2 0h8V7a4 4 0 0 0-8 0z"/></svg>Cassaforte</a>
     <a href="#panels"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 4V1L8 5l4 4V6a6 6 0 0 1 5.2 9l1.5 1.5A8 8 0 0 0 12 4m0 14a6 6 0 0 1-5.2-9L5.3 7.5A8 8 0 0 0 12 20v3l4-4-4-4z"/></svg>Sincronizzazione</a>
+    <a href="#extcopy"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1m1 2v12h14V6zm7 1 4 4h-3v4h-2v-4H8z"/></svg>Copia esterna</a>
     <a href="#settings"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.7a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7 7 0 0 0 1.7 1L11 21h4l.4-2.7a7 7 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7"/></svg>Impostazioni</a>
     <a href="#registro"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5h18v2H3zm0 6h18v2H3zm0 6h12v2H3z"/></svg>Registro</a>
   </nav>
@@ -123,6 +124,12 @@ dialog.inuse li small{color:var(--mute)}
       <div class="card">
         <div class="card-header"><h2>Avvisi</h2></div>
         <div class="card-body">
+          <div id="hrBox" class="hidden" style="margin-bottom:12px">
+            <p id="hrText">Questo computer ha la copia completa della cassaforte del NAS precedente. Se il NAS attuale lo sostituisce, puoi ripopolarlo da qui: si caricano i file cifrati, la password non serve.</p>
+            <button id="hrBtn" class="primary">Ripristina il NAS da questo computer</button>
+            <div id="hrProg"></div>
+            <div class="msg" id="hrMsg"></div>
+          </div>
           <div id="recvMassBox" class="hidden" style="margin-bottom:12px">
             <p class="warn-text" id="recvMassText"></p>
             <button id="recvMassBtn" class="danger">Applica l'eliminazione</button>
@@ -137,6 +144,18 @@ dialog.inuse li small{color:var(--mute)}
           </div>
           <ul class="alerts" id="alerts"></ul>
         </div>
+      </div>
+    </div>
+
+    <div class="card" id="extcopy">
+      <div class="card-header"><h2>Copia su disco esterno</h2></div>
+      <div class="card-body">
+        <p style="margin-top:0">Una copia cifrata della cassaforte su una chiavetta o un disco USB. Il NAS non può toccarla: se il NAS si guasta o viene manomesso, anche il backup su Drive può andare perso, questa no. Copia solo le differenze e non cancella mai niente: ciò che cambia va in <code>_versioni</code>. Non serve la password.</p>
+        <label for="ecDir">Cartella del disco esterno</label>
+        <div class="row"><input id="ecDir" style="flex:1" placeholder="/media/…  ·  E:\  ·  /Volumes/…"><button id="ecBtn" class="primary">Copia su disco esterno</button></div>
+        <div id="ecInfo" style="color:var(--fg1);margin-top:6px;font-size:13px"></div>
+        <div id="ecProg"></div>
+        <div class="msg" id="ecMsg"></div>
       </div>
     </div>
 
@@ -241,6 +260,17 @@ const EN = {
  "Mostra l'icona nella barra di sistema (Linux, Windows)":'Show the icon in the system tray (Linux, Windows)',
  'Chiudi la cassaforte quando blocco lo schermo o il computer va in sospensione':'Close the vault when I lock the screen or the computer suspends',
  "Richiede l'icona nella barra (Linux, Windows).":'Requires the tray icon (Linux, Windows).',
+ // ripristino del NAS e copia su disco esterno
+ 'Questo computer ha la copia completa della cassaforte del NAS precedente. Se il NAS attuale lo sostituisce, puoi ripopolarlo da qui: si caricano i file cifrati, la password non serve.':'This computer has a complete copy of the previous NAS\'s vault. If the current NAS replaces it, you can repopulate it from here: the encrypted files are uploaded, no password needed.',
+ 'Il ripristino del NAS si è interrotto. Riprendilo: i file già caricati si saltano.':'The NAS restore was interrupted. Resume it: files already uploaded are skipped.',
+ 'Ripristina il NAS da questo computer':'Restore the NAS from this computer','Riprendi il ripristino':'Resume the restore',
+ 'Ripristino del NAS':'NAS restore','Avvio…':'Starting…',
+ 'Caricare sul NAS la copia della cassaforte di questo computer? Fallo solo se questo NAS sostituisce quello vecchio.':'Upload this computer\'s copy of the vault to the NAS? Do it only if this NAS replaces the old one.',
+ 'Copia esterna':'External copy','Copia su disco esterno':'Copy to external disk','Cartella del disco esterno':'Folder on the external disk',
+ 'Una copia cifrata della cassaforte su una chiavetta o un disco USB. Il NAS non può toccarla: se il NAS si guasta o viene manomesso, anche il backup su Drive può andare perso, questa no. Copia solo le differenze e non cancella mai niente: ciò che cambia va in':'An encrypted copy of the vault on a USB stick or disk. The NAS cannot touch it: if the NAS fails or is tampered with, the Drive backup can be lost too, this copy cannot. Only differences are copied and nothing is ever deleted: whatever changes goes to',
+ '. Non serve la password.':'. No password needed.',
+ 'Copia in corso':'Copying','Ultima copia: {t} in {d}':'Last copy: {t} in {d}','Nessuna copia fatta finora.':'No copy made so far.',
+ 'Si crea la cartella «Encluca-copia» dentro quella indicata.':'An “Encluca-copia” folder is created inside the one you enter.',
 };
 let S = null, forcePair = false;
 const UI_TOKEN = document.querySelector('meta[name="encluca-token"]').content;
@@ -337,7 +367,7 @@ function render(){
   for(const c of (s.conflicts||[])) items.push(['', t('Conflitto: la tua versione è salvata come “{f}”', {f:c})]);
   for(const p of (s.problems||[])) items.push(['warn-text', p]);
   // avvisi senza un riquadro proprio nella pagina (il testo arriva già tradotto dal servizio)
-  for(const a of (s.alerts||[])) if(a.id==='offline' || a.id==='backup' || a.id==='updateVerify' || a.id==='prevVault' || a.id.startsWith('update-')) items.push([a.level==='warn' ? 'warn-text' : '', a.text]);
+  for(const a of (s.alerts||[])) if(a.id==='offline' || a.id==='backup' || a.id==='updateVerify' || a.id==='prevVault' || a.id==='extCopy' || a.id.startsWith('update-')) items.push([a.level==='warn' ? 'warn-text' : '', a.text]);
   if(s.open && ac.error) items.push(['warn-text', t('Chiusura automatica non riuscita: {e}', {e:ac.error})]);
   $('alerts').innerHTML = '';
   if(!items.length && !(s.renames||[]).length && !s.massDelete && !s.massRecvDelete){ const li=document.createElement('li'); li.className='empty'; li.textContent=t('Nessun avviso.'); $('alerts').append(li); }
@@ -348,11 +378,35 @@ function render(){
   renderRenames(s.renames || [], s.open);
   $('massText').textContent = t('{n} file sono spariti tutti insieme dalla cartella aperta. Se li hai cancellati tu, conferma; altrimenti ripristinali.', {n:s.massDelete});
 
+  renderHubRestore(s.hubRestore || {});
+  renderExtCopy(s.extCopy || {}, s.vaultKnown);
   if(document.activeElement !== $('workDir')) $('workDir').value = s.workDir;
   $('hubInfo').textContent = s.paired ? s.hubUrl : t('nessuno');
   $('log').textContent = (s.log||[]).join('\n');
   renderUpdate(s.update || {});
 }
+function renderHubRestore(hr){
+  const show = hr.available || hr.running || hr.error || hr.info;
+  $('hrBox').classList.toggle('hidden', !show);
+  if(!show) return;
+  $('hrText').textContent = hr.resume && !hr.running ? t('Il ripristino del NAS si è interrotto. Riprendilo: i file già caricati si saltano.') : t('Questo computer ha la copia completa della cassaforte del NAS precedente. Se il NAS attuale lo sostituisce, puoi ripopolarlo da qui: si caricano i file cifrati, la password non serve.');
+  $('hrText').classList.toggle('hidden', !hr.available && !hr.running);
+  $('hrBtn').classList.toggle('hidden', !hr.available);
+  $('hrBtn').textContent = hr.resume ? t('Riprendi il ripristino') : t('Ripristina il NAS da questo computer');
+  const pb = $('hrProg'); pb.innerHTML = '';
+  if(hr.running && hr.progress) pb.append(progHTML(t('Ripristino del NAS'), hr.progress));
+  const m = $('hrMsg'); m.textContent = hr.error || hr.info || ''; m.style.color = hr.error ? 'var(--red)' : '';
+}
+function renderExtCopy(ec, known){
+  if(document.activeElement !== $('ecDir') && !$('ecDir').value && ec.dir) $('ecDir').value = ec.dir;
+  $('ecBtn').disabled = !!ec.running || !known;
+  const last = ec.last && !ec.last.startsWith('0001');
+  $('ecInfo').textContent = (last ? t('Ultima copia: {t} in {d}', {t:new Date(ec.last).toLocaleString(LOCALE()), d:ec.dir}) : t('Nessuna copia fatta finora.')) + ' · ' + t('Si crea la cartella «Encluca-copia» dentro quella indicata.');
+  const pb = $('ecProg'); pb.innerHTML = '';
+  if(ec.running && ec.progress) pb.append(progHTML(t('Copia in corso'), ec.progress));
+  if(!ecLocal){ const m = $('ecMsg'); m.textContent = ec.error || ec.info || ''; m.style.color = ec.error ? 'var(--red)' : ''; }
+}
+let ecLocal = false;
 let renKey = null;
 function onLangChange(){ renKey = null; if(S) render(); }
 function renderRenames(list, open){
@@ -382,7 +436,7 @@ async function refresh(){ try{ S = await api('/api/status'); render(); }catch(e)
 const links = [...document.querySelectorAll('.sidenav a')];
 const markActive = id => links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#'+id));
 const io = new IntersectionObserver(es => { for(const e of es) if(e.isIntersecting) markActive(e.target.id); }, {rootMargin:'-60px 0px -70% 0px'});
-for(const id of ['door','panels','settings','registro']) io.observe($(id));
+for(const id of ['door','panels','extcopy','settings','registro']) io.observe($(id));
 markActive('door');
 
 $('pairBtn').onclick = async () => { busy($('pairBtn'),true); $('pairMsg').textContent=t('Collegamento…');
@@ -481,6 +535,18 @@ $('massBtn').onclick = () => api('/api/confirm-deletes',{}).then(refresh);
 $('recvMassBtn').onclick = () => { if(confirm(t('Eliminare davvero questi file anche da questo computer?'))) api('/api/confirm-recv-deletes',{}).then(refresh); };
 const updMeter = pwMeter($('pw'), $('pwMeterBox'));
 $('workBtn').onclick = () => api('/api/workdir',{Dir:$('workDir').value}).then(()=>$('setMsg').textContent=t('Salvato.')).catch(e=>$('setMsg').textContent=e.message);
+$('hrBtn').onclick = async () => {
+  if(!confirm(t('Caricare sul NAS la copia della cassaforte di questo computer? Fallo solo se questo NAS sostituisce quello vecchio.'))) return;
+  busy($('hrBtn'), true); $('hrMsg').textContent = t('Avvio…');
+  try{ await api('/api/restore-hub', {}); }catch(e){ $('hrMsg').textContent = e.message; }
+  busy($('hrBtn'), false); refresh();
+};
+$('ecBtn').onclick = async () => {
+  busy($('ecBtn'), true); ecLocal = true; $('ecMsg').style.color = ''; $('ecMsg').textContent = t('Avvio…');
+  try{ await api('/api/extcopy', {Dir: $('ecDir').value}); ecLocal = false; }
+  catch(e){ $('ecMsg').textContent = e.message; $('ecMsg').style.color = 'var(--red)'; setTimeout(() => { ecLocal = false; }, 6000); }
+  busy($('ecBtn'), false); refresh();
+};
 $('repairBtn').onclick = () => { forcePair = true; render(); $('pairCode').focus(); };
 refresh(); setInterval(refresh, 2000);
 </script>
