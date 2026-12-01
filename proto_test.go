@@ -1,8 +1,9 @@
 package main
 
 import (
-	"encoding/json"
+	"context"
 	"crypto/tls"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -162,7 +163,11 @@ func TestClientRefusesOldHub(t *testing.T) {
 	if err := c.Open("una password lunga e sicura"); err != nil {
 		t.Fatal(err) // la cassaforte si apre anche con il NAS da aggiornare (metadati in cache)
 	}
-	c.run(env.ctx)
+	// il client va fermato prima di srv.Close (i defer girano al contrario): altrimenti Close
+	// aspetta la fine della sua richiesta /changes in attesa, fino a ~20 secondi
+	ctx, cancel := context.WithCancel(env.ctx)
+	defer func() { cancel(); c.loops.Wait() }()
+	c.run(ctx)
 	os.MkdirAll(filepath.Join(c.cfg.WorkDir, "Vuota"), 0o700)
 	waitFor(t, "errore NAS da aggiornare", func() bool {
 		s, _ := c.Status()["lastError"].(string)
