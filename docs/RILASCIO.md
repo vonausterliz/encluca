@@ -18,7 +18,7 @@ Se la chiave venisse rubata, chi l'ha potrebbe firmare aggiornamenti falsi: in q
 ## Passi
 
 1. Aggiorna `Version` in `main.go` e fai il commit.
-2. `export GOTOOLCHAIN=go1.27.4 && ./build.sh`. Lo script si ferma se manca la chiave e produce in `dist/` i 5 pacchetti, `SHA256SUMS` e `SHA256SUMS.sig`.
+2. `export GOTOOLCHAIN=go1.27.5 && ./build.sh`. Lo script si ferma se manca la chiave e produce in `dist/` i 5 pacchetti, `SHA256SUMS` e `SHA256SUMS.sig`.
 3. Controllo: `(cd dist && sha256sum -c SHA256SUMS)` deve dare `OK` per tutti e 5.
 4. Tag e push del codice: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
 5. Release nel repository **pubblico dei rilasci** `vonausterliz/encluca-releases` (dalla 0.2.1 i client
