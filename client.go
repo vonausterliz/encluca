@@ -116,9 +116,10 @@ type clientState struct {
 }
 
 type Client struct {
-	dir string
-	log *ringLog
-	mu  sync.Mutex
+	dir  string
+	log  *ringLog
+	mu   sync.Mutex
+	live liveStatus // leggibile anche mentre mu è occupato (vedi status_live.go)
 	// syncMu serializza syncEntry: pull e risoluzione dei conflitti differiti non devono
 	// allineare lo stesso file in parallelo (si otterrebbero copie di conflitto doppie)
 	syncMu sync.Mutex
@@ -1927,8 +1928,8 @@ func (c *Client) Open(password string) error {
 	c.encCache = map[string]string{}
 	c.caseFold = caseFoldProbe(work)
 	c.fold, c.clash = map[string]string{}, map[string]string{}
-	c.busy = "apertura"
-	defer func() { c.busy = "" }()
+	c.setBusyLocked("apertura")
+	defer c.setBusyLocked("")
 	os.WriteFile(filepath.Join(work, readmeName), []byte(readmeText), 0o600)
 	markFolder(work)
 	var failed int
@@ -1938,6 +1939,20 @@ func (c *Client) Open(password string) error {
 		encs = append(encs, enc)
 	}
 	sort.Strings(encs)
+	// avanzamento per la pagina: i file che il ciclo qui sotto decifrerà
+	wp := &progress{}
+	for _, enc := range encs {
+		st := c.st.Files[enc]
+		if st.Del || st.Dir || (recovering && st.Plain != nil) {
+			continue
+		}
+		if _, err := os.Stat(c.mirrorPath(enc)); err == nil {
+			wp.Total++
+			wp.TotalBytes += st.Size
+		}
+	}
+	c.setWorkProgress(wp)
+	defer c.setWorkProgress(nil)
 	for _, enc := range encs {
 		st := c.st.Files[enc]
 		if st.Del {
@@ -1961,6 +1976,10 @@ func (c *Client) Open(password string) error {
 		if err := c.decryptToWorkLocked(enc, st); err != nil && !errors.Is(err, errCaseClash) {
 			failed++
 			c.log.Printf(T("ERRORE decifratura di un file: %v"), err)
+		}
+		c.workFileDone(st.Size)
+		if openFileDone != nil {
+			openFileDone()
 		}
 	}
 	c.st.Open = true
@@ -2010,14 +2029,14 @@ func (c *Client) Close() error {
 		c.mu.Unlock()
 		return errCloseBusy
 	}
-	c.busy = "chiusura"
+	c.setBusyLocked("chiusura")
 	if _, err := c.scanLocked(true); err != nil {
-		c.busy = ""
+		c.setBusyLocked("")
 		c.mu.Unlock()
 		return fmt.Errorf(T("non chiudo: %v (chiudi le applicazioni che usano i file e riprova)"), err)
 	}
 	if c.massDel > 0 {
-		c.busy = ""
+		c.setBusyLocked("")
 		c.mu.Unlock()
 		return fmt.Errorf(T("ci sono %d eliminazioni in attesa di conferma: confermale o ripristina i file prima di chiudere"), c.massDel)
 	}
@@ -2032,7 +2051,7 @@ func (c *Client) Close() error {
 		if len(names) > 3 {
 			names = append(names[:3], fmt.Sprintf("e altri %d", len(c.problems)-3))
 		}
-		c.busy = ""
+		c.setBusyLocked("")
 		c.mu.Unlock()
 		return fmt.Errorf(T("non chiudo: %d file non sono nella cassaforte e andrebbero persi (%s). Rinominali o spostali fuori dalla cartella, poi chiudi"), len(c.problems), strings.Join(names, "; "))
 	}
@@ -2051,7 +2070,7 @@ func (c *Client) Close() error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	defer func() { c.busy = "" }()
+	defer c.setBusyLocked("")
 	// durante l'invio il lock era libero: un file salvato in quel momento sarebbe cancellato
 	// senza essere cifrato. Un'ultima scansione: se c'è qualcosa di nuovo la cassaforte resta aperta.
 	if changed, err := c.scanLocked(true); err != nil || changed || len(c.problems) > 0 {
@@ -2101,9 +2120,8 @@ func (c *Client) OpenFolder() error {
 	return cmd.Start()
 }
 
-func (c *Client) Status() map[string]any {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// statusLocked costruisce lo stato completo (chiamare con c.mu preso).
+func (c *Client) statusLocked() map[string]any {
 	var files, pending, deferred int
 	for _, st := range c.st.Files {
 		if !st.Del && !st.Dir {
