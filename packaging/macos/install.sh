@@ -26,6 +26,9 @@ remove_old_layout() {
 
 install_agent() {
   [ -x "$HERE/encluca" ] || { echo "Binario non trovato: $HERE/encluca"; exit 1; }
+  # pacchetto scaricato con il browser: senza questo macOS blocca il binario
+  # ("non può essere aperto") già al primo avvio qui sotto, prima di costruire l'app
+  xattr -d com.apple.quarantine "$HERE/encluca" 2>/dev/null || true
   VER="$("$HERE/encluca" version | awk '{print $2}')"
   mkdir -p "$APPDIR" "$HOME/Library/LaunchAgents" "$APPS"
   launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
