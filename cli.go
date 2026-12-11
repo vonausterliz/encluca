@@ -315,6 +315,13 @@ func printStatus(st map[string]any) {
 			}
 			fmt.Printf("%s (%d):\n", label, len(l))
 			for _, x := range l {
+				if m, ok := x.(map[string]any); ok { // conflitto: si mostra la copia
+					if cp, _ := m["copy"].(string); cp != "" {
+						x = cp
+					} else {
+						x = T("(apri la cassaforte per vedere il nome)")
+					}
+				}
 				fmt.Println("  -", x)
 			}
 		}

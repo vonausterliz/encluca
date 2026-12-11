@@ -13,7 +13,7 @@ tramite il NAS, con backup cifrato e versionato su Google Drive. Un solo program
 
 - **La password non lascia mai i tuoi PC.** Il NAS e Google vedono solo dati cifrati, anche i nomi di file e cartelle.
 - **Funziona offline.** Le modifiche vengono cifrate subito sul PC e inviate appena il NAS è raggiungibile.
-- **Nessuna modifica va persa.** Se due PC cambiano lo stesso file mentre sono scollegati, una delle due versioni viene salvata come `nome (conflitto PC 2026-11-08 19.23.05).ext`.
+- **Nessuna modifica va persa.** Se due PC cambiano lo stesso file mentre sono scollegati, una delle due versioni viene salvata come `nome (conflitto PC 2026-11-08 19.23.05).ext`. Il computer che ha creato la copia mostra il conflitto finché non scegli: **Tieni la mia**, **Tieni l'altra** o **Tienile entrambe** (a cassaforte aperta). Una revisione caricata dal computer stesso, la cui conferma si è persa per una disconnessione, non è un conflitto.
 - **Formato aperto.** I file cifrati sono nel formato di [rclone crypt](https://rclone.org/crypt/): anche senza Encluca puoi recuperarli con `rclone` (vedi in fondo).
 
 ## Come si usa ogni giorno

@@ -102,7 +102,7 @@ func (c *Client) alertsLocked(now time.Time) []alert {
 	if c.massRecvDel > 0 {
 		add("massRecvDelete", "warn", fmt.Sprintf(T("%d eliminazioni arrivate da un altro dispositivo in attesa di conferma"), c.massRecvDel), time.Time{})
 	}
-	n := len(c.conflicts)
+	n := len(c.st.Conflicts)
 	for _, st := range c.st.Files {
 		if st.Conflict > 0 {
 			n++

@@ -113,13 +113,16 @@ type clientState struct {
 	Seq   int64              `json:"seq"`
 	Open  bool               `json:"open"`
 	Files map[string]*fstate `json:"files"`
+	// Conflicts: conflitti in attesa di una decisione dell'utente (vedi conflicts.go)
+	Conflicts []conflictRec `json:"conflicts,omitempty"`
 }
 
 type Client struct {
-	dir  string
-	log  *ringLog
-	mu   sync.Mutex
-	live liveStatus // leggibile anche mentre mu è occupato (vedi status_live.go)
+	dir   string
+	log   *ringLog
+	mu    sync.Mutex
+	live  liveStatus // leggibile anche mentre mu è occupato (vedi status_live.go)
+	myDev string     // ID di questo computer sul NAS (dalle risposte del NAS; "" = non ancora noto)
 	// syncMu serializza syncEntry: pull e risoluzione dei conflitti differiti non devono
 	// allineare lo stesso file in parallelo (si otterrebbero copie di conflitto doppie)
 	syncMu sync.Mutex
@@ -139,7 +142,6 @@ type Client struct {
 	pullAbort context.CancelFunc
 	lastErr   string
 	lastSync  time.Time
-	conflicts []string
 	problems  map[string]string
 	renames   map[string]string // elemento troppo lungo (percorso relativo) -> nome suggerito
 	sendProg  *progress         // invio in corso (nil se fermo)
@@ -208,7 +210,7 @@ func (c *Client) mirrorPath(enc string) string {
 }
 
 func newClient(dir string) (*Client, error) {
-	c := &Client{dir: dir, wake: make(chan struct{}, 1), pullReset: make(chan struct{}, 1), restart: make(chan struct{}, 1), problems: map[string]string{}, encCache: map[string]string{}, conflicts: []string{}, renames: map[string]string{}, fold: map[string]string{}, clash: map[string]string{}}
+	c := &Client{dir: dir, wake: make(chan struct{}, 1), pullReset: make(chan struct{}, 1), restart: make(chan struct{}, 1), problems: map[string]string{}, encCache: map[string]string{}, renames: map[string]string{}, fold: map[string]string{}, clash: map[string]string{}}
 	for _, d := range []string{dir, c.mirrorDir(), c.tmpDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
@@ -393,6 +395,14 @@ func (c *Client) req(ctx context.Context, method, p string, q url.Values, body i
 	}
 	// versione del NAS, per l'avviso "NAS da aggiornare" (solo numeri ben formati). Le risposte
 	// senza intestazione (ping, hub < 0.2.12) lasciano il valore noto: l'avviso non va e viene.
+	// il proprio ID sul NAS: una revisione scritta da questo computer non è mai un conflitto
+	if dv := resp.Header.Get("X-Encluca-Device"); dv != "" {
+		c.mu.Lock()
+		if c.cfg.HubURL == base {
+			c.myDev = dv
+		}
+		c.mu.Unlock()
+	}
 	if hv, ok := resp.Header["X-Encluca-Hub-Version"]; ok {
 		v := ""
 		if len(hv) == 1 && validVersion(hv[0]) {
@@ -1017,10 +1027,8 @@ func (c *Client) resolveConflictLocked(enc string) error {
 	c.st.Files[newEnc] = &fstate{SHA: st.SHA, Size: st.Size, MTime: st.MTime, Pending: "put", Plain: st.Plain}
 	st.Pending, st.Conflict, st.Plain = "", 0, nil
 	st.SHA, st.Size = "", 0
-	c.conflicts = append([]string{newRel}, c.conflicts...)
-	if len(c.conflicts) > 50 {
-		c.conflicts = c.conflicts[:50]
-	}
+	c.st.Conflicts = append(c.st.Conflicts, conflictRec{Copy: newEnc, Orig: enc, At: time.Now().UnixNano()})
+	c.saveState()
 	c.log.Printf(T("CONFLITTO: %s modificato anche altrove. La tua versione è salvata come %q"), rel, path.Base(newRel))
 	return nil
 }
@@ -1059,6 +1067,15 @@ func (c *Client) syncEntry(ctx context.Context, e *Entry) error {
 		st.Rev, st.Pending, st.Conflict = e.Rev, "", 0
 		c.saveState()
 		c.mu.Unlock()
+		return nil
+	}
+	if st != nil && st.Pending == "put" && !e.Del && c.ownEntryLocked(e) {
+		// revisione scritta da questo computer (risposta del NAS persa, per esempio per il
+		// Wi-Fi che cade): la versione locale, più recente, va semplicemente sopra
+		st.Rev, st.Conflict = e.Rev, 0
+		c.saveState()
+		c.mu.Unlock()
+		c.kick()
 		return nil
 	}
 	if st != nil && st.Pending == "put" {
@@ -1126,7 +1143,8 @@ func (c *Client) syncEntry(ctx context.Context, e *Entry) error {
 	}
 	defer os.Remove(tmp.Name())
 	hs := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, hs), resp.Body)
+	c.live.recvFly.Store(0)
+	n, err := io.Copy(io.MultiWriter(tmp, hs), flyReader{resp.Body, &c.live.recvFly})
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -1257,10 +1275,12 @@ func (c *Client) pullLoop(ctx context.Context) {
 				c.recvProg.Done++
 				c.recvProg.DoneBytes += e.Size
 			}
+			c.live.recvFly.Store(0) // ora conteggiato in DoneBytes
 			c.mu.Unlock()
 		}
 		c.mu.Lock()
 		c.recvProg = nil
+		c.live.recvFly.Store(0)
 		c.mu.Unlock()
 		c.mu.Lock()
 		if ok && c.hubGen == gen {
@@ -1439,6 +1459,7 @@ func (c *Client) pushOnce(ctx context.Context) {
 		defer func() {
 			c.mu.Lock()
 			c.sendProg = nil
+			c.live.sendFly.Store(0)
 			c.mu.Unlock()
 		}()
 	}
@@ -1448,6 +1469,7 @@ func (c *Client) pushOnce(ctx context.Context) {
 		if c.sendProg != nil {
 			c.sendProg.Done, c.sendProg.DoneBytes = i, sentBytes
 		}
+		c.live.sendFly.Store(0) // il file precedente è in DoneBytes
 		c.mu.Unlock()
 		sentBytes += max(j.st.Size, 0)
 		if ctx.Err() != nil {
@@ -1467,7 +1489,7 @@ func (c *Client) pushOnce(ctx context.Context) {
 				continue // sostituito nel frattempo: riprova al prossimo giro
 			}
 			q := url.Values{"p": {j.enc}, "base": {strconv.FormatInt(j.st.Rev, 10)}, "sha": {j.st.SHA}, "mtime": {strconv.FormatInt(j.st.MTime, 10)}}
-			resp, err = c.req(ctx, http.MethodPut, "/api/v1/file", q, f, j.st.Size)
+			resp, err = c.req(ctx, http.MethodPut, "/api/v1/file", q, flyReader{f, &c.live.sendFly}, j.st.Size)
 			f.Close()
 		case "del":
 			resp, err = c.req(ctx, http.MethodDelete, "/api/v1/file", url.Values{"p": {j.enc}, "base": {strconv.FormatInt(j.st.Rev, 10)}}, nil, -1)
@@ -1491,6 +1513,10 @@ func (c *Client) pushOnce(ctx context.Context) {
 				default:
 					st.Rev = cur.Rev // ricrea sopra la voce attuale al prossimo giro
 				}
+			case se.Code == http.StatusConflict && j.st.Pending == "put" && !cur.Del && c.ownEntryLocked(&cur):
+				// revisione scritta da noi, risposta persa: si riprova sopra di essa
+				st.Rev, st.Conflict = cur.Rev, 0
+				c.kick()
 			case se.Code == http.StatusConflict && j.st.Pending == "put":
 				st.Conflict = max(cur.Rev, st.Rev+1)
 			case se.Code == http.StatusConflict && j.st.Pending == "del":
@@ -1681,6 +1707,7 @@ func (c *Client) Pair(code, hubURL, name string) error {
 	c.cfg.HubURL, c.cfg.Token, c.cfg.Fingerprint = strings.TrimRight(u, "/"), pc.Token, pc.Fingerprint
 	c.cfg.CAFingerprint = pc.CA
 	c.hubVersion = "" // si saprà dal nuovo NAS
+	c.myDev = ""
 	if strings.TrimSpace(name) != "" {
 		c.cfg.DeviceName = strings.TrimSpace(name)
 	}
@@ -2162,7 +2189,7 @@ func (c *Client) statusLocked() map[string]any {
 		"version": Version, "paired": c.cfg.Token != "", "revoked": c.revoked, "hubUrl": c.cfg.HubURL,
 		"deviceName": c.cfg.DeviceName, "online": c.online, "lastError": c.lastErr, "lastSync": c.lastSync,
 		"open": c.cip != nil, "staleOpen": c.cip == nil && c.st.Open, "workDir": c.cfg.WorkDir,
-		"files": files, "pending": pending, "deferredConflicts": deferred, "conflicts": c.conflicts,
+		"files": files, "pending": pending, "deferredConflicts": deferred, "conflicts": c.conflictItemsLocked(),
 		"problems": probs, "renames": renames, "lang": getLang(), "sendProgress": c.sendProg.snapshot(), "recvProgress": c.recvProg.snapshot(), "massDelete": c.massDel, "massRecvDelete": c.massRecvDel, "busy": c.busy, "vaultKnown": metaErr == nil,
 		"log": c.log.Lines(), "update": c.updateStatusLocked(), "caKnown": c.cfg.CAFingerprint != "",
 		"autoClose": c.autoCloseStatusLocked(time.Now()),
@@ -2236,4 +2263,9 @@ func (c *Client) SyncNow() (map[string]any, error) {
 		c.lastSync = time.Now()
 	}
 	return map[string]any{"online": err == nil, "pending": pending, "lastSync": c.lastSync}, nil
+}
+
+// ownEntryLocked: la revisione e è stata scritta da questo computer.
+func (c *Client) ownEntryLocked(e *Entry) bool {
+	return c.myDev != "" && e.Rev > 0 && e.Dev == c.myDev
 }

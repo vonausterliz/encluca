@@ -1,7 +1,9 @@
 package main
 
 import (
+	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,6 +16,48 @@ type liveStatus struct {
 	busy string         // copia di c.busy
 	work *progress      // avanzamento di apertura (nil se ferma)
 	last map[string]any // ultimo Status completo
+
+	// byte del file in corso, già scaricati o inviati: entrano subito nell'avanzamento,
+	// così un file grande non lascia la barra (e il tempo stimato) fermi fino alla fine
+	recvFly, sendFly atomic.Int64
+}
+
+// flyReader conta i byte letti in n.
+type flyReader struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (f flyReader) Read(p []byte) (int, error) {
+	k, err := f.r.Read(p)
+	f.n.Add(int64(k))
+	return k, err
+}
+
+// withFly restituisce una copia di p con i byte in corso aggiunti (al massimo il totale).
+func withFly(p *progress, fly int64) *progress {
+	if p == nil {
+		return nil
+	}
+	q := *p
+	q.DoneBytes = min(q.DoneBytes+fly, max(q.TotalBytes, q.DoneBytes))
+	return &q
+}
+
+// addFly restituisce una copia di s con i byte in corso nell'avanzamento: l'ultimo stato
+// salvato resta senza, così non li accumula.
+func (c *Client) addFly(s map[string]any) map[string]any {
+	out := make(map[string]any, len(s))
+	for k, v := range s {
+		out[k] = v
+	}
+	if p, ok := s["recvProgress"].(*progress); ok {
+		out["recvProgress"] = withFly(p, c.live.recvFly.Load())
+	}
+	if p, ok := s["sendProgress"].(*progress); ok {
+		out["sendProgress"] = withFly(p, c.live.sendFly.Load())
+	}
+	return out
 }
 
 // statusLockWait è quanto Status aspetta c.mu prima di rispondere con l'ultimo stato.
@@ -62,7 +106,7 @@ func (c *Client) Status() map[string]any {
 	s["workProgress"] = c.live.work.snapshot()
 	c.live.last = s
 	c.live.mu.Unlock()
-	return s
+	return c.addFly(s)
 }
 
 // staleStatus è l'ultimo stato completo aggiornato con l'operazione in corso, o nil se
@@ -81,5 +125,5 @@ func (c *Client) staleStatus() map[string]any {
 	s["workProgress"] = c.live.work.snapshot()
 	s["log"] = c.log.Lines()
 	s["stale"] = true
-	return s
+	return c.addFly(s)
 }

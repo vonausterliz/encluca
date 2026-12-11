@@ -138,6 +138,10 @@ dialog.inuse li small{color:var(--mute)}
             <p class="warn-text" id="massText"></p>
             <button id="massBtn" class="danger">Conferma l'eliminazione</button>
           </div>
+          <div id="conflictBox" class="hidden" style="margin-bottom:12px">
+            <p class="warn-text" id="conflictText" style="margin:0 0 10px"></p>
+            <div id="conflictList"></div>
+          </div>
           <div id="renameBox" class="hidden">
             <p class="warn-text" style="margin:0 0 10px">Nomi troppo lunghi per essere cifrati: questi elementi non sono nella cassaforte. Accetta il nome proposto o modificalo.</p>
             <div id="renames"></div>
@@ -230,7 +234,7 @@ const EN = {
  'Creazione…':'Creating…','Apertura…':'Opening…','Chiusura…':'Closing…','Chiusa. La cartella in chiaro è stata cancellata.':'Closed. The plaintext folder has been deleted.',
  'Salvato.':'Saved.','errore':'error','Sincronizzazione…':'Syncing…','NAS non raggiungibile: modifiche in coda':'NAS unreachable: changes queued',
  '{n} file ancora in invio':'{n} files still sending','Allineato alle {h}':'In sync at {h}',
- '{d} di {n} file':'{d} of {n} files','Invio al NAS':'Sending to the NAS','Ricezione dal NAS':'Receiving from the NAS','Decifratura':'Decrypting','Apertura in corso: i file vengono decifrati in':'Opening: files are being decrypted into','Chiusura in corso: i file sono ancora in chiaro in':'Closing: files are still in plaintext in',
+ '{d} di {n} file':'{d} of {n} files','Invio al NAS':'Sending to the NAS','Ricezione dal NAS':'Receiving from the NAS','Decifratura':'Decrypting','{n} conflitti: lo stesso file è stato modificato qui e su un altro dispositivo. Scegli quale versione tenere.':'{n} conflicts: the same file was changed here and on another device. Choose which version to keep.','{n} conflitti da decidere: apri la cassaforte per vedere i file e scegliere quale versione tenere.':'{n} conflicts to decide: open the vault to see the files and choose which version to keep.','La versione di questo computer è in «{f}» · {t}':'This computer\'s version is in “{f}” · {t}','Tieni la mia':'Keep mine',"Tieni l'altra":'Keep the other','Tienile entrambe':'Keep both','La versione di questo computer sostituisce il file; la copia sparisce':'This computer\'s version replaces the file; the copy is removed','Resta il file arrivato dall’altro dispositivo; la copia viene cancellata':'The file from the other device stays; the copy is deleted','Restano tutti e due i file; si chiude solo l’avviso':'Both files stay; only the notice is closed','meno di 1 min':'under 1 min','circa {m} min':'about {m} min','circa {h} h {m} min':'about {h} h {m} min','circa {h} h':'about {h} h','Apertura in corso: i file vengono decifrati in':'Opening: files are being decrypted into','Chiusura in corso: i file sono ancora in chiaro in':'Closing: files are still in plaintext in',
  'Troppo corta: almeno {n} caratteri':'Too short: at least {n} characters','Debole':'Weak','Discreta':'Fair','Buona':'Good','Ottima':'Strong',
  "Applica l'eliminazione":'Apply the deletion','Eliminare davvero questi file anche da questo computer?':'Really delete these files from this computer too?',
  "Un altro dispositivo ha eliminato {n} file tutti insieme. Su questo computer non li ho ancora eliminati. Se è stato fatto apposta, applica l'eliminazione; altrimenti ripristinali dal cestino nella pagina del NAS.":'Another device deleted {n} files all at once. They have not been deleted on this computer yet. If it was intentional, apply the deletion; otherwise restore them from the trash on the NAS page.',
@@ -287,12 +291,29 @@ function when(x){ if(!x || x.startsWith('0001')) return t('mai'); const d=new Da
 function busy(btn, on){ btn.disabled = on; }
 const size = b => { const u=['B','KB','MB','GB','TB']; let i=0; while(b>=1024 && i<u.length-1){b/=1024;i++} return (i?b.toFixed(1):b)+' '+u[i]; };
 // barra di avanzamento: titolo, "x di y file · a di b"
-function progHTML(title, p){
+// tempo rimanente: velocità media dell'ultimo minuto, per barra (si azzera se cambia il totale)
+const rates = {};
+function etaText(key, p){
+  if(!p || !p.totalBytes){ delete rates[key]; return ''; }
+  const now = Date.now(); let h = rates[key];
+  if(!h || h.total !== p.totalBytes || p.doneBytes < h.s[h.s.length-1][1]) h = rates[key] = {total:p.totalBytes, s:[]};
+  h.s.push([now, p.doneBytes]);
+  while(h.s.length > 2 && now - h.s[0][0] > 60000) h.s.shift();
+  const dt = (now - h.s[0][0]) / 1000, db = p.doneBytes - h.s[0][1];
+  if(dt < 10 || db <= 0) return '';
+  const sec = (p.totalBytes - p.doneBytes) / (db / dt);
+  if(sec < 60) return t('meno di 1 min');
+  const m = Math.round(sec / 60);
+  if(m < 60) return t('circa {m} min', {m});
+  const hh = Math.floor(m / 60), mm = m % 60;
+  return mm ? t('circa {h} h {m} min', {h:hh, m:mm}) : t('circa {h} h', {h:hh});
+}
+function progHTML(title, p, eta){
   const pct = p.totalBytes > 0 ? 100*p.doneBytes/p.totalBytes : (p.total ? 100*p.done/p.total : 0);
   const d = document.createElement('div'); d.className = 'prog';
   d.innerHTML = '<div class="lbl"><span></span><span></span></div><div class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="fill"></div></div>';
   d.querySelector('.lbl span').textContent = title;
-  d.querySelector('.lbl span:last-child').textContent = t('{d} di {n} file', {d:p.done, n:p.total}) + (p.totalBytes ? ' · ' + size(p.doneBytes) + ' / ' + size(p.totalBytes) : '');
+  d.querySelector('.lbl span:last-child').textContent = t('{d} di {n} file', {d:p.done, n:p.total}) + (p.totalBytes ? ' · ' + size(p.doneBytes) + ' / ' + size(p.totalBytes) : '') + (eta ? ' · ' + eta : '');
   d.querySelector('.track').setAttribute('aria-valuenow', Math.round(pct));
   d.querySelector('.fill').style.width = Math.min(100, pct).toFixed(1) + '%';
   return d;
@@ -360,14 +381,14 @@ function render(){
   $('sPending').textContent = s.pending ? t(s.online ? '{n} in invio' : '{n} in attesa del NAS', {n:s.pending}) : t('nulla');
   $('sLast').textContent = when(s.lastSync);
   const pb = $('progs'); pb.innerHTML = '';
-  if(s.sendProgress) pb.append(progHTML(t('Invio al NAS'), s.sendProgress));
-  if(s.recvProgress) pb.append(progHTML(t('Ricezione dal NAS'), s.recvProgress));
-  if(s.workProgress) pb.append(progHTML(t('Decifratura'), s.workProgress));
+  const etas = {send: etaText('send', s.sendProgress), recv: etaText('recv', s.recvProgress), work: etaText('work', s.workProgress)};
+  if(s.sendProgress) pb.append(progHTML(t('Invio al NAS'), s.sendProgress, etas.send));
+  if(s.recvProgress) pb.append(progHTML(t('Ricezione dal NAS'), s.recvProgress, etas.recv));
+  if(s.workProgress) pb.append(progHTML(t('Decifratura'), s.workProgress, etas.work));
 
   const items = [];
   if(s.lastError && !s.revoked) items.push(['warn-text', s.lastError]);
   if(s.deferredConflicts) items.push(['', t('{n} conflitti da risolvere: apri la cassaforte', {n:s.deferredConflicts})]);
-  for(const c of (s.conflicts||[])) items.push(['', t('Conflitto: la tua versione è salvata come “{f}”', {f:c})]);
   for(const p of (s.problems||[])) items.push(['warn-text', p]);
   // avvisi senza un riquadro proprio nella pagina (il testo arriva già tradotto dal servizio)
   for(const a of (s.alerts||[])) if(a.id==='offline' || a.id==='backup' || a.id==='updateVerify' || a.id==='prevVault' || a.id==='extCopy' || a.id.startsWith('update-')) items.push([a.level==='warn' ? 'warn-text' : '', a.text]);
@@ -379,6 +400,7 @@ function render(){
   $('recvMassBox').classList.toggle('hidden', !s.massRecvDelete);
   $('recvMassText').textContent = t('Un altro dispositivo ha eliminato {n} file tutti insieme. Su questo computer non li ho ancora eliminati. Se è stato fatto apposta, applica l\'eliminazione; altrimenti ripristinali dal cestino nella pagina del NAS.', {n:s.massRecvDelete});
   renderRenames(s.renames || [], s.open);
+  renderConflicts(s.conflicts || [], s.open);
   $('massText').textContent = t('{n} file sono spariti tutti insieme dalla cartella aperta. Se li hai cancellati tu, conferma; altrimenti ripristinali.', {n:s.massDelete});
 
   renderHubRestore(s.hubRestore || {});
@@ -411,7 +433,36 @@ function renderExtCopy(ec, known){
 }
 let ecLocal = false;
 let renKey = null;
-function onLangChange(){ renKey = null; if(S) render(); }
+function onLangChange(){ renKey = null; confKey = null; if(S) render(); }
+// conflitti: restano finché l'utente non sceglie cosa farne
+let confKey = null;
+function renderConflicts(list, open){
+  const key = JSON.stringify([open, list, LANG]);
+  if(key === confKey) return; // invariato: non ricostruire i pulsanti a ogni aggiornamento
+  confKey = key;
+  $('conflictBox').classList.toggle('hidden', !list.length);
+  $('conflictText').textContent = open
+    ? t('{n} conflitti: lo stesso file è stato modificato qui e su un altro dispositivo. Scegli quale versione tenere.', {n:list.length})
+    : t('{n} conflitti da decidere: apri la cassaforte per vedere i file e scegliere quale versione tenere.', {n:list.length});
+  const box = $('conflictList'); box.innerHTML = '';
+  if(!open) return;
+  for(const c of list){
+    const d = document.createElement('div'); d.className = 'ren';
+    d.innerHTML = '<div><b></b></div><div class="old"></div><div class="row"><button class="primary small" data-a="mine"></button><button class="small" data-a="theirs"></button><button class="small" data-a="both"></button></div><div class="msg"></div>';
+    d.querySelector('b').textContent = c.orig;
+    d.querySelector('.old').textContent = t('La versione di questo computer è in «{f}» · {t}', {f:c.copy.split('/').pop(), t:new Date(c.at).toLocaleString(LOCALE())});
+    const labels = {mine:t('Tieni la mia'), theirs:t("Tieni l'altra"), both:t('Tienile entrambe')};
+    const titles = {mine:t('La versione di questo computer sostituisce il file; la copia sparisce'), theirs:t('Resta il file arrivato dall’altro dispositivo; la copia viene cancellata'), both:t('Restano tutti e due i file; si chiude solo l’avviso')};
+    const msg = d.querySelector('.msg');
+    for(const b of d.querySelectorAll('button')){
+      b.textContent = labels[b.dataset.a]; b.title = titles[b.dataset.a];
+      b.onclick = async () => { d.querySelectorAll('button').forEach(x => x.disabled = true); msg.textContent = '';
+        try{ await api('/api/conflict', {ID:c.id, Action:b.dataset.a}); confKey = null; refresh(); }
+        catch(e){ msg.textContent = e.message; d.querySelectorAll('button').forEach(x => x.disabled = false); } };
+    }
+    box.append(d);
+  }
+}
 function renderRenames(list, open){
   const key = JSON.stringify([open, list]);
   if(key === renKey) return; // invariato: non toccare i campi che l'utente sta modificando

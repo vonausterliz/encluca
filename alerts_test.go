@@ -169,7 +169,7 @@ func TestAlertBackupKeptWhenOffline(t *testing.T) {
 func TestAlertEvents(t *testing.T) {
 	c := newBareClient(t)
 	c.mu.Lock()
-	c.massDel, c.massRecvDel, c.revoked, c.conflicts = 2, 1, true, []string{"a (conflitto).txt"}
+	c.massDel, c.massRecvDel, c.revoked, c.st.Conflicts = 2, 1, true, []conflictRec{{Copy: "x", Orig: "y"}}
 	c.mu.Unlock()
 	got := alertIDs(c)
 	for _, id := range []string{"massDelete", "massRecvDelete", "revoked", "conflicts-1"} {

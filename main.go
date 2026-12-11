@@ -300,9 +300,9 @@ func (c *Client) uiHandlerToken(uiAddr, uiToken string) http.Handler {
 		}
 	}
 	type body struct {
-		Password, Code, HubURL, Name, Dir, Path, Lang string
-		On, Force                                     bool
-		Minutes, Offline, Backup                      int
+		Password, Code, HubURL, Name, Dir, Path, Lang, ID, Action string
+		On, Force                                                 bool
+		Minutes, Offline, Backup                                  int
 	}
 	parse := func(r *http.Request) body {
 		var b body
@@ -320,6 +320,7 @@ func (c *Client) uiHandlerToken(uiAddr, uiToken string) http.Handler {
 	mux.HandleFunc("/api/openfolder", post(func(r *http.Request) (any, error) { return nil, c.OpenFolder() }))
 	mux.HandleFunc("/api/lang", post(func(r *http.Request) (any, error) { return nil, c.SetLang(parse(r).Lang) }))
 	mux.HandleFunc("/api/rename", post(func(r *http.Request) (any, error) { b := parse(r); return nil, c.Rename(b.Path, b.Name) }))
+	mux.HandleFunc("/api/conflict", post(func(r *http.Request) (any, error) { b := parse(r); return nil, c.ResolveConflict(b.ID, b.Action) }))
 	mux.HandleFunc("/api/confirm-deletes", post(func(r *http.Request) (any, error) { c.ConfirmDeletes(); return nil, nil }))
 	mux.HandleFunc("/api/confirm-recv-deletes", post(func(r *http.Request) (any, error) { c.ConfirmRecvDeletes(); return nil, nil }))
 	mux.HandleFunc("/api/workdir", post(func(r *http.Request) (any, error) { return nil, c.SetWorkDir(parse(r).Dir) }))

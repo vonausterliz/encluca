@@ -87,3 +87,33 @@ func TestOpenReportsProgress(t *testing.T) {
 		t.Fatalf("avanzamento rimasto dopo l'apertura: %v", s["workProgress"])
 	}
 }
+
+// I byte del file che si sta scaricando o inviando entrano subito nell'avanzamento,
+// senza aspettare la fine del file (la pagina ne ricava la velocità e il tempo rimanente).
+func TestStatusCountsBytesInFlight(t *testing.T) {
+	c := newTestEnv(t).newClient("pc")
+	c.mu.Lock()
+	c.recvProg = &progress{Total: 2, TotalBytes: 1000, DoneBytes: 100}
+	c.sendProg = &progress{Total: 1, TotalBytes: 500}
+	c.mu.Unlock()
+	c.live.recvFly.Store(250)
+	c.live.sendFly.Store(600) // oltre il totale: si ferma al totale
+	for i := 0; i < 2; i++ {  // due volte: l'ultimo stato salvato non deve accumulare
+		s := statusWithin(t, c, 2*time.Second)
+		if p := s["recvProgress"].(*progress); p.DoneBytes != 350 {
+			t.Fatalf("giro %d: ricezione %d, attesi 350", i, p.DoneBytes)
+		}
+		if p := s["sendProgress"].(*progress); p.DoneBytes != 500 {
+			t.Fatalf("giro %d: invio %d, attesi 500", i, p.DoneBytes)
+		}
+	}
+	c.mu.Lock()
+	s := statusWithin(t, c, 2*time.Second) // lock occupato: ultimo stato
+	c.mu.Unlock()
+	if p := s["recvProgress"].(*progress); s["stale"] != true || p.DoneBytes != 350 {
+		t.Fatalf("ultimo stato: stale=%v ricezione %d", s["stale"], p.DoneBytes)
+	}
+	c.mu.Lock()
+	c.recvProg, c.sendProg = nil, nil
+	c.mu.Unlock()
+}

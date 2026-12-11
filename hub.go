@@ -362,6 +362,7 @@ func (h *Hub) withDevice(fn func(http.ResponseWriter, *http.Request, *Device)) h
 		h.mu.Unlock()
 		w.Header().Set("X-Encluca-CA", caFP)
 		w.Header().Set("X-Encluca-Hub-Version", Version) // per l'avviso "NAS da aggiornare" sui computer
+		w.Header().Set("X-Encluca-Device", d.ID)         // il computer riconosce così le revisioni scritte da lui
 		if fp := r.Header.Get("X-Encluca-CA"); validFingerprint(fp) {
 			h.mu.Lock()
 			if d.CAFP != fp {
