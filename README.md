@@ -77,6 +77,7 @@ git config core.hooksPath .githooks
 |---|---|
 | `internal/rcrypt/` | cifratura nel formato rclone crypt (contenuti: XSalsa20-Poly1305; nomi: AES-EME; chiavi: scrypt) |
 | `hub.go` | server sul NAS: archivio cifrato, revisioni, dispositivi, interfaccia di amministrazione |
+| `devstatus.go`, `devreport.go` | stato dei computer nella pagina del NAS: ricezione sul NAS, invio dal PC |
 | `client.go` | servizio sul PC: copia locale cifrata, apertura/chiusura, sincronizzazione e conflitti |
 | `gdrive.go` | backup versionato su Google Drive (API REST, scope `drive.file`) |
 | `web/` | interfacce (incluse nel binario) |

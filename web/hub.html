@@ -111,7 +111,12 @@
         <div class="card-header"><h2>Dispositivi</h2></div>
         <div class="card-body">
           <p>I computer autorizzati a sincronizzare la cassaforte. Il NAS non conosce la password della cassaforte: conserva solo dati cifrati.</p>
-          <table><thead><tr><th>Nome</th><th>Ultimo contatto</th><th></th></tr></thead><tbody id="devs"></tbody></table>
+          <table class="stack"><thead><tr><th>Nome</th><th>Connessione</th><th>File</th><th>Stato</th><th></th></tr></thead><tbody id="devs"></tbody></table>
+          <div class="row" style="margin-top:16px">
+            <label for="stEvery">Aggiorna lo stato ogni</label>
+            <select id="stEvery" class="small"><option value="5">5 secondi</option><option value="10">10 secondi</option><option value="30">30 secondi</option><option value="60">1 minuto</option><option value="300">5 minuti</option></select>
+          </div>
+          <p class="hint">I computer ricevono il nuovo intervallo al prossimo invio.</p>
           <label for="devName" style="margin-top:20px">Aggiungi un computer</label>
           <div class="row">
             <input id="devName" placeholder="Es. MacBook di Luca">
@@ -325,6 +330,14 @@ const EN = {
  '{d} di {n} file':'{d} of {n} files','Caricamento su Google Drive':'Uploading to Google Drive',
  'Ultimo backup':'Last backup','Ultimo backup completato: {d}.':'Last completed backup: {d}.','non attivo':'not active',
  'adesso':'just now',
+ // stato dei computer
+ 'Connessione':'Connection','Stato':'Status','Connesso':'Connected','Non connesso':'Not connected','Ultimo contatto: {d}':'Last contact: {d}',
+ 'Allineato':'Up to date','In invio':'Sending','In ricezione':'Receiving','In attesa di conferma sul computer':'Awaiting confirmation on the computer','Apertura in corso':'Opening','Chiusura in corso':'Closing',
+ 'Conflitti: {n}':'Conflicts: {n}','Problemi: {n}':'Problems: {n}','Ricezione dal NAS':'Receiving from the NAS','Invio al NAS':'Sending to the NAS',
+ 'Modifiche da ricevere: {n}':'Changes to receive: {n}','Modifiche da inviare: {n}':'Changes to send: {n}','Ultimo stato noto: {d}':'Last known status: {d}','Dati inviati {d}':'Data sent {d}',
+ 'Cassaforte aperta':'Vault open','Cassaforte chiusa':'Vault closed',"Stato disponibile dopo l'aggiornamento di encluca su quel computer":'Status available after updating encluca on that computer',
+ 'Aggiorna lo stato ogni':'Update the status every','5 secondi':'5 seconds','10 secondi':'10 seconds','30 secondi':'30 seconds','1 minuto':'1 minute','5 minuti':'5 minutes',
+ 'I computer ricevono il nuovo intervallo al prossimo invio.':'Computers receive the new interval the next time they send their status.',
  'File':'Files','File della cassaforte':'Vault files','Bloccata':'Locked','Sbloccata':'Unlocked','Disattivata':'Disabled',
  'Funzione disattivata. Puoi attivarla in':'Feature disabled. You can enable it in',
  ': ti permette di sfogliare e scaricare i file da questa pagina.':': it lets you browse and download files from this page.',
@@ -353,7 +366,8 @@ async function api(path, body, method){
   if(!r.ok) throw new Error(j.error || (t('errore') + ' ' + r.status)); return j;
 }
 const size = b => { const u=['B','KB','MB','GB','TB']; let i=0; while(b>=1024 && i<u.length-1){b/=1024;i++} return (i?b.toFixed(1):b)+' '+u[i]; };
-const ago = x => { const s = (Date.now() - new Date(x)) / 1000;
+const ago = x => agoSec((Date.now() - new Date(x)) / 1000);
+const agoSec = s => {
   if(s < 90) return t('adesso'); if(s < 3600) return t('{n} min fa', {n: Math.round(s/60)});
   if(s < 86400) return t('{n} ore fa', {n: Math.round(s/3600)}); return t('{n} giorni fa', {n: Math.round(s/86400)}); };
 const when = x => (!x || x.startsWith('0001')) ? t('mai') : new Date(x).toLocaleString(LOCALE());
@@ -370,6 +384,40 @@ function progHTML(title, p){
 function onLangChange(){ refresh(); }
 const chip = (cls, text) => '<span class="chip '+cls+'">'+text+'</span>';
 function showLogin(){ $('loginBox').classList.remove('hidden'); $('app').classList.add('hidden'); $('loginPw').focus(); }
+// stato di un computer (campo state di /admin/api/status, vedi devstatus.go): colore e testo
+const DEV_STATE = {aligned:['ok','Allineato'], sending:['info','In invio'], receiving:['info','In ricezione'], waiting:['wait','In attesa di conferma sul computer'], opening:['info','Apertura in corso'], closing:['info','Chiusura in corso']};
+// deviceRow: i valori ricevuti entrano solo come testo (textContent), mai come HTML
+function deviceRow(d, hubFiles){
+  const tr = document.createElement('tr');
+  tr.innerHTML = '<td></td><td></td><td></td><td></td><td><button class="danger small">'+t('Revoca')+'</button></td>';
+  const [name, conn, files, state] = tr.children;
+  const hint = (td, text) => { const e = document.createElement('div'); e.className = 'hint'; e.textContent = text; td.append(e); };
+  const add = (td, cls, text) => td.insertAdjacentHTML('beforeend', chip(cls, text) + ' ');
+  name.textContent = d.name;
+  tr.querySelector('button').onclick = async () => { if(confirm(t('Revocare “{n}”? Non potrà più sincronizzare.', {n:d.name}))){ await api('/admin/api/devices?id='+encodeURIComponent(d.id), {}, 'DELETE'); refresh(); } };
+  if(d.pending){ add(conn, 'info', t('In attesa di abbinamento')); return tr; }
+  add(conn, d.connected ? 'ok' : 'wait', d.connected ? t('Connesso') : t('Non connesso'));
+  if(d.outdated) add(conn, 'ko', t('Da aggiornare'));
+  add(conn, d.caReady ? 'ok' : 'wait', d.caReady ? t('CA ricevuta') : t('CA non ancora ricevuta'));
+  const never = !d.lastSeen || d.lastSeen.startsWith('0001');
+  hint(conn, (d.connected ? '' : t('Ultimo contatto: {d}', {d:never ? t('mai') : agoSec(d.seenAgo)}) + ' · ') + (d.version ? 'v' + d.version : t('versione < 0.2.2')));
+  const p = d.report;
+  if(!p){ hint(state, t("Stato disponibile dopo l'aggiornamento di encluca su quel computer")); return tr; }
+  files.style.whiteSpace = 'nowrap';
+  files.textContent = p.files <= hubFiles ? t('{d} di {n} file', {d:p.files, n:hubFiles}) : t('{n} file', {n:p.files});
+  const st = DEV_STATE[d.state];
+  if(st) add(state, st[0], t(st[1]));
+  if(p.conflicts) add(state, 'wait', t('Conflitti: {n}', {n:p.conflicts}));
+  if(p.problems) add(state, 'ko', t('Problemi: {n}', {n:p.problems}));
+  if(d.state === 'receiving' && p.recv) state.append(progHTML(t('Ricezione dal NAS'), p.recv));
+  else if(d.state === 'receiving') hint(state, t('Modifiche da ricevere: {n}', {n:d.behind}));
+  if(d.connected && p.send) state.append(progHTML(t('Invio al NAS'), p.send));
+  else if(p.pending) hint(state, t('Modifiche da inviare: {n}', {n:p.pending}));
+  // dati non recenti: si dice a quando risalgono
+  const old = !d.connected ? t('Ultimo stato noto: {d}', {d:agoSec(d.reportAgo)}) + ' · ' : d.reportAgo >= 90 ? t('Dati inviati {d}', {d:agoSec(d.reportAgo)}) + ' · ' : '';
+  hint(state, old + (p.open ? t('Cassaforte aperta') : t('Cassaforte chiusa')));
+  return tr;
+}
 let filled = false;
 async function refresh(){
   let s; try{ s = await api('/admin/api/status'); }catch(e){ return; }
@@ -381,23 +429,9 @@ async function refresh(){
   $('updWarn').classList.toggle('hidden', !s.latestVersion);
   $('updVer').textContent = s.latestVersion ? 'v' + s.latestVersion : '';
   const tb = $('devs'); tb.innerHTML = '';
-  if(!s.devices.length){ const tr=document.createElement('tr'); tr.innerHTML='<td colspan="3" class="empty"></td>'; tr.firstChild.textContent=t('Nessun dispositivo: aggiungi il primo computer qui sotto.'); tb.append(tr); }
-  for(const d of s.devices){
-    const tr = document.createElement('tr');
-    const recent = d.lastSeen && (Date.now()-new Date(d.lastSeen)) < 5*60*1000;
-    tr.innerHTML = '<td></td><td></td><td style="text-align:right"><button class="danger small">'+t('Revoca')+'</button></td>';
-    tr.children[0].textContent = d.name;
-    if(d.pending){ tr.children[1].innerHTML = chip('info', t('In attesa di abbinamento')); }
-    else {
-      tr.children[1].innerHTML = chip(recent?'ok':'wait', recent?t('Attivo'):t('Inattivo')) + ' '; tr.children[1].append(when(d.lastSeen));
-      const v = document.createElement('span'); v.className = 'hint'; v.textContent = ' · ' + (d.version ? 'v' + d.version : t('versione < 0.2.2'));
-      tr.children[1].append(v);
-      if(d.outdated){ tr.children[1].insertAdjacentHTML('beforeend', ' ' + chip('ko', t('Da aggiornare'))); }
-      tr.children[1].insertAdjacentHTML('beforeend', ' ' + chip(d.caReady ? 'ok' : 'wait', d.caReady ? t('CA ricevuta') : t('CA non ancora ricevuta')));
-    }
-    tr.querySelector('button').onclick = async () => { if(confirm(t('Revocare “{n}”? Non potrà più sincronizzare.', {n:d.name}))){ await api('/admin/api/devices?id='+encodeURIComponent(d.id), {}, 'DELETE'); refresh(); } };
-    tb.append(tr);
-  }
+  if(!s.devices.length){ const tr=document.createElement('tr'); tr.innerHTML='<td colspan="5" class="empty"></td>'; tr.firstChild.textContent=t('Nessun dispositivo: aggiungi il primo computer qui sotto.'); tb.append(tr); }
+  for(const d of s.devices) tb.append(deviceRow(d, s.files));
+  if(document.activeElement !== $('stEvery')) $('stEvery').value = s.statusEvery;
   const tr = s.trash || {files:0, bytes:0};
   $('trChip').className = 'chip ' + (tr.files ? 'info' : 'ok'); $('trChip').textContent = tr.files ? t('{n} file', {n:tr.files}) : t('Vuoto');
   $('trInfo').textContent = tr.files ? t('{n} file eliminati ({s}), il più vecchio del {d}.', {n:tr.files, s:size(tr.bytes), d:new Date(tr.oldest).toLocaleString(LOCALE())}) : t('Nessun file eliminato negli ultimi 30 giorni.');
@@ -502,6 +536,7 @@ $('vrDo').onclick = async () => {
   }catch(e){ $('vrMsg').textContent = e.message; } };
 $('trDay').onclick = () => restoreTrash(24);
 $('trAll').onclick = () => restoreTrash(0);
+$('stEvery').onchange = async e => { const el = e.target; try{ await api('/admin/api/status-every', {Seconds:+el.value}); }catch(err){ alert(err.message); } el.blur(); refresh(); };
 $('addBtn').onclick = async () => { try{ const r = await api('/admin/api/devices', {Name:$('devName').value, HubURL:$('devUrl').value}); $('codeText').textContent = r.code; $('codeBox').classList.remove('hidden'); $('copyBtn').textContent=t('Copia codice'); $('devName').value=''; refresh(); }catch(e){ alert(e.message); } };
 $('copyBtn').onclick = () => navigator.clipboard.writeText($('codeText').textContent).then(()=>$('copyBtn').textContent=t('Copiato'));
 const gdBody = () => ({clientId:$('gdId').value, clientSecret:$('gdSecret').value, folderName:$('gdFolder').value, retentionDays:+$('gdRet').value, intervalMin:+$('gdInt').value});

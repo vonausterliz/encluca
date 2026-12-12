@@ -108,6 +108,18 @@ L'API di Google Drive è gratuita e non richiede la fatturazione. L'unico limite
 - **Dalla 0.2.2 il NAS accetta solo computer con encluca 0.2.2 o successivo.** I computer con la 0.2.x si aggiornano da soli; quelli con la 0.1.x vanno reinstallati a mano. Nella pagina *Dispositivi* del NAS ogni computer mostra la sua versione, e quelli da aggiornare hanno l'etichetta "Da aggiornare".
 - **NAS:** l'hub non si aggiorna da solo. Quando c'è una versione nuova, la sua pagina lo segnala. Per aggiornare: TrueNAS → Apps → encluca → **Stop**, poi **Start**.
 
+### 5. Stato dei computer
+
+La pagina del NAS, in *Dispositivi*, mostra per ogni computer:
+
+- **Connesso / Non connesso**: è "Non connesso" dopo 90 secondi senza contatti.
+- **File**: quanti file della cassaforte ha, rispetto a quelli sul NAS.
+- **Stato**: *Allineato*, *In invio*, *In ricezione* (con l'avanzamento), *In attesa di conferma sul computer* (eliminazioni di massa), oltre a conflitti, problemi e cassaforte aperta o chiusa.
+
+Di un computer spento resta l'ultimo stato noto, con l'indicazione di quando è arrivato. *Aggiorna lo stato ogni* decide ogni quanto i computer inviano questi dati (da 5 secondi a 5 minuti, 10 secondi di base) e vale per tutti.
+
+I dati viaggiano sulla stessa connessione cifrata (HTTPS, con verifica del certificato del NAS) usata per la sincronizzazione. Sono solo numeri e stati: al NAS non arrivano nomi di file. Servono il NAS e il computer aggiornati; di un computer con una versione precedente si vedono solo la connessione e la versione.
+
 ## Togliere l'avviso del browser
 
 Quando apri la pagina del NAS il browser avvisa che la connessione non è privata, perché il certificato del NAS non è firmato da un'autorità che conosce. Si può togliere, e conviene farlo: così, se un giorno l'avviso ricomparisse, sarebbe un vero segnale d'allarme.

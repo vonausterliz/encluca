@@ -170,3 +170,16 @@ textarea{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;widt
 details{margin:4px 0}
 details summary{cursor:pointer;color:var(--link,var(--primary))}
 details p{margin:6px 0 10px 18px}
+
+/* tabella che su schermi stretti mette le celle una sotto l'altra */
+table.stack td{vertical-align:top}
+table.stack td:last-child:not(.empty){text-align:right}
+@media (max-width:700px){
+  table.stack thead{display:none}
+  table.stack tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  table.stack tr:last-child{border-bottom:0}
+  table.stack td{display:block;border:0;padding:3px 0}
+  table.stack td:first-child{color:var(--fg1);font-weight:600}
+  table.stack td:empty{display:none}
+  table.stack td:last-child:not(.empty){text-align:left}
+}
