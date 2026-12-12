@@ -2189,7 +2189,7 @@ func (c *Client) statusLocked() map[string]any {
 		"version": Version, "paired": c.cfg.Token != "", "revoked": c.revoked, "hubUrl": c.cfg.HubURL,
 		"deviceName": c.cfg.DeviceName, "online": c.online, "lastError": c.lastErr, "lastSync": c.lastSync,
 		"open": c.cip != nil, "staleOpen": c.cip == nil && c.st.Open, "workDir": c.cfg.WorkDir,
-		"files": files, "pending": pending, "deferredConflicts": deferred, "conflicts": c.conflictItemsLocked(),
+		"seq": c.st.Seq, "files": files, "pending": pending, "deferredConflicts": deferred, "conflicts": c.conflictItemsLocked(),
 		"problems": probs, "renames": renames, "lang": getLang(), "sendProgress": c.sendProg.snapshot(), "recvProgress": c.recvProg.snapshot(), "massDelete": c.massDel, "massRecvDelete": c.massRecvDel, "busy": c.busy, "vaultKnown": metaErr == nil,
 		"log": c.log.Lines(), "update": c.updateStatusLocked(), "caKnown": c.cfg.CAFingerprint != "",
 		"autoClose": c.autoCloseStatusLocked(time.Now()),
@@ -2225,7 +2225,7 @@ func (c *Client) SetWorkDir(dir string) error {
 }
 
 func (c *Client) run(ctx context.Context) {
-	for _, loop := range []func(context.Context){c.pullLoop, c.pushLoop, c.scanLoop, c.backupLoop} {
+	for _, loop := range []func(context.Context){c.pullLoop, c.pushLoop, c.scanLoop, c.backupLoop, c.statusLoop} {
 		c.loops.Add(1)
 		go func() { defer c.loops.Done(); loop(ctx) }()
 	}

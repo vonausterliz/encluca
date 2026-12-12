@@ -61,6 +61,7 @@ func newTestEnvAt(t *testing.T, dir string) *testEnv {
 			return
 		}
 		if env.notFound != "" && r.URL.Path == env.notFound {
+			w.Header().Set("X-Encluca-Proto", "2") // c'è in ogni risposta /api/ dalla 0.2.2 (protoHeader)
 			http.NotFound(w, r)
 			return
 		}
