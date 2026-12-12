@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math/big"
 	"net/http"
 	"os"
@@ -66,6 +67,11 @@ type Device struct {
 	// client scambia con il token definitivo. Finché TokenHash è vuoto il dispositivo non è attivo.
 	PairHash string    `json:"pairHash,omitempty"`
 	PairExp  time.Time `json:"pairExp,omitempty"`
+	// ultimo riepilogo inviato dal computer (vedi devstatus.go): si sostituisce, non si modifica
+	Report   *deviceReport `json:"report,omitempty"`
+	ReportAt time.Time     `json:"reportAt,omitzero"`
+	seen     time.Time     // ultimo contatto esatto (LastSeen si salva al massimo una volta al minuto)
+	seq      int64         // ultima modifica che il computer dice di avere già ricevuto
 }
 
 // protoVersion è la versione del protocollo tra client e hub. La 2 (encluca 0.2.2) aggiunge
@@ -95,6 +101,8 @@ type hubConfig struct {
 	CA CAConfig `json:"ca"`
 	// Versions: quante versioni precedenti conservare (nil = predefiniti, vedi versions.go)
 	Versions *VersionsConfig `json:"versions,omitempty"`
+	// StatusEvery: secondi tra due riepiloghi dei computer (0 = predefinito, vedi devstatus.go)
+	StatusEvery int `json:"statusEvery,omitempty"`
 }
 
 type Hub struct {
@@ -333,6 +341,7 @@ func (h *Hub) deviceAuth(r *http.Request) *Device {
 	defer h.mu.Unlock()
 	for _, d := range h.cfg.Devices {
 		if d.TokenHash != "" && subtle.ConstantTimeCompare([]byte(d.TokenHash), []byte(th)) == 1 {
+			d.seen = time.Now()
 			if time.Since(d.LastSeen) > time.Minute {
 				d.LastSeen = time.Now()
 				h.saveCfg()
@@ -512,6 +521,9 @@ func (h *Hub) apiChanges(w http.ResponseWriter, r *http.Request, d *Device) {
 	if wait > 55 {
 		wait = 55
 	}
+	h.mu.Lock()
+	d.seq = since
+	h.mu.Unlock()
 	collect := func() (int64, []*Entry, chan struct{}) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -921,10 +933,14 @@ func (h *Hub) adminStatus(w http.ResponseWriter, r *http.Request) {
 		h.saveCfg()
 	}
 	devs := make([]map[string]any, 0, len(h.cfg.Devices))
+	now := time.Now()
 	for _, d := range h.cfg.Devices {
 		outdated := d.TokenHash != "" && (d.Version == "" || newerVersion(minClientVersion, d.Version))
-		devs = append(devs, map[string]any{"id": d.ID, "name": d.Name, "created": d.Created, "lastSeen": d.LastSeen, "pending": d.TokenHash == "", "version": d.Version, "outdated": outdated, "caReady": d.TokenHash != "" && d.CAFP == h.caFingerprint})
+		dv := h.deviceViewLocked(d, now)
+		maps.Copy(dv, map[string]any{"id": d.ID, "name": d.Name, "created": d.Created, "lastSeen": d.LastSeen, "pending": d.TokenHash == "", "version": d.Version, "outdated": outdated, "caReady": d.TokenHash != "" && d.CAFP == h.caFingerprint})
+		devs = append(devs, dv)
 	}
+	every := h.statusEveryLocked()
 	seq := h.idx.Seq
 	browse := h.cfg.BrowseEnabled
 	trash := h.trashStatsLocked()
@@ -938,7 +954,7 @@ func (h *Hub) adminStatus(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{
 		"version": Version, "files": files, "bytes": size, "seq": seq,
 		"vaultCreated": metaErr == nil, "devices": devs, "fingerprint": servedFp, "ca": caSt, "browseEnabled": browse,
-		"defaultPassword": pwFileErr == nil, "lang": getLang(),
+		"statusEvery": every, "defaultPassword": pwFileErr == nil, "lang": getLang(),
 		"gdrive": h.gd.status(), "trash": trash, "versions": vers, "log": h.log.Lines(),
 	}
 	if newerVersion(latest, Version) {
@@ -1088,11 +1104,13 @@ func (h *Hub) handler() http.Handler {
 	mux.HandleFunc("/api/v1/backup", h.withDevice(func(w http.ResponseWriter, r *http.Request, d *Device) {
 		writeJSON(w, http.StatusOK, h.gd.deviceStatus())
 	}))
+	mux.HandleFunc("/api/v1/status", h.withDevice(h.apiDeviceStatus))
 
 	mux.HandleFunc("/admin/api/login", h.adminLogin)
 	mux.HandleFunc("/admin/api/logout", h.adminLogout)
 	mux.HandleFunc("/admin/api/status", h.withAdminRead(h.adminStatus))
 	mux.HandleFunc("/admin/api/devices", h.withAdmin(h.adminDevices))
+	mux.HandleFunc("/admin/api/status-every", h.withAdmin(h.adminStatusEvery))
 	mux.HandleFunc("/admin/api/password", h.withAdmin(h.adminPassword))
 	mux.HandleFunc("/admin/api/lang", h.withAdmin(h.adminLang))
 	mux.HandleFunc("/admin/api/browse", h.withAdmin(h.adminBrowseToggle))
