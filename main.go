@@ -212,15 +212,7 @@ func runClient(ctx context.Context, dir, uiAddr string) error {
 		restart = true
 	}
 	// arresto ordinato (spegnimento del PC, stop del servizio): se aperta, chiude la cassaforte
-	c.mu.Lock()
-	open := c.cip != nil
-	c.mu.Unlock()
-	if open {
-		c.log.Print(T("Arresto del servizio: chiudo la cassaforte"))
-		if err := c.Close(); err != nil {
-			c.log.Printf(T("Chiusura all'arresto non riuscita: %v"), err)
-		}
-	}
+	c.shutdownVault()
 	sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	srv.Shutdown(sctx)

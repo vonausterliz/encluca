@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -18,6 +19,12 @@ type devView struct {
 	Behind    int           `json:"behind"`
 	Report    *deviceReport `json:"report"`
 	ReportAgo int64         `json:"reportAgo"`
+}
+
+// forget porta l'ultimo contatto a due minuti fa.
+func (d *Device) forget() {
+	d.LastSeen = time.Now().Add(-2 * time.Minute)
+	d.seen.Store(d.LastSeen.UnixNano())
 }
 
 // adminDevs legge i dispositivi (per nome) e l'intervallo da /admin/api/status.
@@ -131,7 +138,8 @@ func TestDeviceState(t *testing.T) {
 		{"89 secondi", &deviceReport{Seq: 5}, 89 * time.Second, "aligned", 0},
 		{"91 secondi", &deviceReport{Seq: 5, Busy: "apertura"}, 91 * time.Second, "offline", 0},
 	} {
-		d := &Device{Name: c.name, TokenHash: "x", seen: now.Add(-c.seen), Report: c.r, ReportAt: now}
+		d := &Device{Name: c.name, TokenHash: "x", Report: c.r, ReportAt: now}
+		d.seen.Store(now.Add(-c.seen).UnixNano())
 		v := h.deviceViewLocked(d, now)
 		if v["state"] != c.state || v["behind"] != c.behind || v["connected"] != (c.seen <= deviceOnlineWindow) {
 			t.Errorf("%s: %v", c.name, v)
@@ -162,7 +170,7 @@ func TestDeviceStatusSurvivesRestart(t *testing.T) {
 	env.report(t, tok, `{"files":7,"seq":3}`)
 	env.hub.mu.Lock()
 	d := env.hub.cfg.Devices[0]
-	d.LastSeen, d.seen = time.Now().Add(-2*time.Minute), time.Now().Add(-2*time.Minute)
+	d.forget()
 	env.hub.mu.Unlock()
 	env.apiCall(t, http.MethodGet, "/api/v1/changes?since=3", tok, "2", nil)
 	h, err := newHub(env.hub.dir, "")
@@ -221,4 +229,37 @@ func TestStatusEvery(t *testing.T) {
 	if h.statusEveryLocked() != 30 {
 		t.Errorf("dopo il riavvio: %d", h.statusEveryLocked())
 	}
+}
+
+// Un file grande si trasferisce con una sola richiesta, anche per più di 90 secondi: finché
+// passano dati il computer è connesso.
+func TestDeviceConnectedDuringTransfer(t *testing.T) {
+	env := newTestEnv(t)
+	tok := env.deviceToken("pc")
+	h, d := env.hub, env.hub.cfg.Devices[0]
+	connected := func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.deviceViewLocked(d, time.Now())["connected"].(bool)
+	}
+	forget := func() { h.mu.Lock(); d.forget(); h.mu.Unlock() }
+	srv := h.withDevice(func(w http.ResponseWriter, r *http.Request, _ *Device) {
+		forget()
+		if connected() {
+			t.Error("connesso senza contatti")
+		}
+		r.Body.Read(make([]byte, 4))
+		if !connected() {
+			t.Error("invio in corso: non connesso")
+		}
+		forget()
+		w.Write([]byte("dati"))
+		if !connected() {
+			t.Error("ricezione in corso: non connesso")
+		}
+	})
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/file", strings.NewReader("dati"))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("X-Encluca-Proto", "2")
+	srv(httptest.NewRecorder(), req)
 }

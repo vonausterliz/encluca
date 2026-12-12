@@ -352,10 +352,8 @@ func checkHubURL(base string) error {
 	return nil
 }
 
-func (c *Client) req(ctx context.Context, method, p string, q url.Values, body io.Reader, size int64) (*http.Response, error) {
-	c.mu.Lock()
-	base, tok, knownCA := c.cfg.HubURL, c.cfg.Token, c.cfg.CAFingerprint
-	c.mu.Unlock()
+// hubRequest prepara una richiesta al NAS: solo https://, con il token e le versioni.
+func hubRequest(ctx context.Context, method, base, tok, knownCA, p string, q url.Values, body io.Reader, size int64) (*http.Request, error) {
 	if err := checkHubURL(base); err != nil {
 		return nil, err
 	}
@@ -375,6 +373,17 @@ func (c *Client) req(ctx context.Context, method, p string, q url.Values, body i
 	r.Header.Set("X-Encluca-Version", Version)
 	if knownCA != "" {
 		r.Header.Set("X-Encluca-CA", knownCA) // il NAS sa così che questo computer è pronto per il nuovo certificato
+	}
+	return r, nil
+}
+
+func (c *Client) req(ctx context.Context, method, p string, q url.Values, body io.Reader, size int64) (*http.Response, error) {
+	c.mu.Lock()
+	base, tok, knownCA := c.cfg.HubURL, c.cfg.Token, c.cfg.CAFingerprint
+	c.mu.Unlock()
+	r, err := hubRequest(ctx, method, base, tok, knownCA, p, q, body, size)
+	if err != nil {
+		return nil, err
 	}
 	resp, err := c.hc.Do(r)
 	if err != nil {
@@ -2149,13 +2158,16 @@ func (c *Client) OpenFolder() error {
 
 // statusLocked costruisce lo stato completo (chiamare con c.mu preso).
 func (c *Client) statusLocked() map[string]any {
-	var files, pending, deferred int
+	var files, pending, sendable, deferred int
 	for _, st := range c.st.Files {
 		if !st.Del && !st.Dir {
 			files++
 		}
 		if st.Pending != "" {
 			pending++
+			if st.Conflict == 0 {
+				sendable++ // gli altri aspettano che il conflitto venga risolto (vedi pushOnce)
+			}
 		}
 		if st.Conflict > 0 {
 			deferred++
@@ -2189,7 +2201,7 @@ func (c *Client) statusLocked() map[string]any {
 		"version": Version, "paired": c.cfg.Token != "", "revoked": c.revoked, "hubUrl": c.cfg.HubURL,
 		"deviceName": c.cfg.DeviceName, "online": c.online, "lastError": c.lastErr, "lastSync": c.lastSync,
 		"open": c.cip != nil, "staleOpen": c.cip == nil && c.st.Open, "workDir": c.cfg.WorkDir,
-		"seq": c.st.Seq, "files": files, "pending": pending, "deferredConflicts": deferred, "conflicts": c.conflictItemsLocked(),
+		"seq": c.st.Seq, "sendable": sendable, "files": files, "pending": pending, "deferredConflicts": deferred, "conflicts": c.conflictItemsLocked(),
 		"problems": probs, "renames": renames, "lang": getLang(), "sendProgress": c.sendProg.snapshot(), "recvProgress": c.recvProg.snapshot(), "massDelete": c.massDel, "massRecvDelete": c.massRecvDel, "busy": c.busy, "vaultKnown": metaErr == nil,
 		"log": c.log.Lines(), "update": c.updateStatusLocked(), "caKnown": c.cfg.CAFingerprint != "",
 		"autoClose": c.autoCloseStatusLocked(time.Now()),

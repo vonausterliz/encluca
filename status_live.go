@@ -16,6 +16,8 @@ type liveStatus struct {
 	busy string         // copia di c.busy
 	work *progress      // avanzamento di apertura (nil se ferma)
 	last map[string]any // ultimo Status completo
+	// wake sveglia statusLoop quando comincia o finisce un'operazione (nil se non è avviato)
+	wake chan struct{}
 
 	// byte del file in corso, già scaricati o inviati: entrano subito nell'avanzamento,
 	// così un file grande non lascia la barra (e il tempo stimato) fermi fino alla fine
@@ -71,6 +73,10 @@ func (c *Client) setBusyLocked(b string) {
 	c.busy = b
 	c.live.mu.Lock()
 	c.live.busy = b
+	select {
+	case c.live.wake <- struct{}{}:
+	default:
+	}
 	c.live.mu.Unlock()
 }
 

@@ -407,6 +407,7 @@ function deviceRow(d, hubFiles){
   files.textContent = p.files <= hubFiles ? t('{d} di {n} file', {d:p.files, n:hubFiles}) : t('{n} file', {n:p.files});
   const st = DEV_STATE[d.state];
   if(st) add(state, st[0], t(st[1]));
+  else if(p.heldDeletes) add(state, 'wait', t(DEV_STATE.waiting[1])); // non connesso: resta l'ultimo stato noto
   if(p.conflicts) add(state, 'wait', t('Conflitti: {n}', {n:p.conflicts}));
   if(p.problems) add(state, 'ko', t('Problemi: {n}', {n:p.problems}));
   if(d.state === 'receiving' && p.recv) state.append(progHTML(t('Ricezione dal NAS'), p.recv));

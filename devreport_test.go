@@ -42,7 +42,7 @@ func TestReportHasNoNames(t *testing.T) {
 	c := newBareClient(t)
 	c.mu.Lock()
 	c.st.Seq = 9
-	c.st.Files = map[string]*fstate{"a": {Rev: 1}, "b": {Rev: 1, Pending: "put"}, "c": {Rev: 1, Conflict: 2}, "d": {Dir: true}}
+	c.st.Files = map[string]*fstate{"a": {Rev: 1}, "b": {Rev: 1, Pending: "put"}, "c": {Rev: 1, Pending: "put", Conflict: 2}, "d": {Dir: true}}
 	c.st.Conflicts = []conflictRec{{Copy: "segreto (conflitto).txt", Orig: "segreto.txt"}}
 	c.problems = map[string]string{"altro/segreto.txt": "errore su segreto.txt"}
 	c.renames = map[string]string{"segreto-lungo.txt": "segreto.txt"}
@@ -81,7 +81,7 @@ func TestReportOldHub(t *testing.T) {
 	online := func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.online }
 	waitFor(t, "computer connesso", online)
 	before := len(c.log.Lines())
-	_, err := c.sendStatus(env.ctx)
+	_, err := c.sendReport(env.ctx, c.hubLink(hubLink{}), deviceReport{})
 	var he *httpStatusErr
 	if !errors.As(err, &he) || he.Code != http.StatusNotFound {
 		t.Fatalf("errore: %v", err)
@@ -101,7 +101,70 @@ func TestReportRefusesPlainHTTP(t *testing.T) {
 	defer srv.Close()
 	c := newBareClient(t)
 	c.cfg.HubURL, c.cfg.Token = srv.URL, "x"
-	if _, err := c.sendStatus(t.Context()); err == nil || hits.Load() != 0 {
+	if _, err := c.sendReport(t.Context(), c.hubLink(hubLink{}), deviceReport{}); err == nil || hits.Load() != 0 {
 		t.Fatalf("err=%v, richieste in chiaro: %d", err, hits.Load())
+	}
+}
+
+// Apertura di una cassaforte grande: il lock resta preso per minuti, ma il NAS deve saperlo.
+func TestReportDuringOpening(t *testing.T) {
+	env, c := openClient(t)
+	writeWork(t, c, "nota.txt", "ciao")
+	waitFor(t, "primo riepilogo", func() bool { _, r := hubView(env, "PC1"); return r != nil && r.Files == 1 })
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "cassaforte chiusa sul NAS", func() bool { _, r := hubView(env, "PC1"); return !r.Open && r.Busy == "" })
+	seen := false
+	openFileDone = func() { // con il lock preso, come durante un'apertura lunga
+		for end := time.Now().Add(5 * time.Second); !seen && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			state, _ := hubView(env, "PC1")
+			seen = state == "opening"
+		}
+	}
+	defer func() { openFileDone = nil }()
+	if err := c.Open(dirPw); err != nil {
+		t.Fatal(err)
+	}
+	if !seen {
+		t.Fatal("il NAS non ha saputo dell'apertura in corso")
+	}
+	waitFor(t, "cassaforte aperta sul NAS", func() bool { _, r := hubView(env, "PC1"); return r.Open && r.Busy == "" })
+}
+
+// Spegnimento del PC a cassaforte aperta: l'arresto la chiude e il NAS deve saperlo, anche
+// dopo un suo riavvio.
+func TestReportAfterShutdown(t *testing.T) {
+	env, c := openClient(t)
+	waitFor(t, "cassaforte aperta sul NAS", func() bool { _, r := hubView(env, "PC1"); return r != nil && r.Open })
+	env.cancel()
+	c.loops.Wait()
+	c.shutdownVault()
+	if isOpen(c) {
+		t.Fatal("cassaforte ancora aperta")
+	}
+	if _, r := hubView(env, "PC1"); r.Open || r.Busy != "" {
+		t.Fatalf("il NAS la crede ancora aperta: %+v", r)
+	}
+	h, err := newHub(env.hub.dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.cfg.Devices[0].Report.Open {
+		t.Fatal("dopo il riavvio il NAS la crede ancora aperta")
+	}
+}
+
+// Durante apertura e chiusura /changes è fermo: il riepilogo tiene vivo il contatto anche
+// con l'intervallo di 5 minuti.
+func TestReportWait(t *testing.T) {
+	for _, c := range []struct {
+		every int
+		busy  string
+		want  time.Duration
+	}{{300, "", 300 * time.Second}, {300, "apertura", 30 * time.Second}, {5, "chiusura", 5 * time.Second}} {
+		if got := reportWait(c.every, c.busy); got != c.want {
+			t.Errorf("%d %q: %v, atteso %v", c.every, c.busy, got, c.want)
+		}
 	}
 }

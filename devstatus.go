@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
 	"time"
@@ -26,8 +27,9 @@ type deviceReport struct {
 }
 
 const (
-	// deviceOnlineWindow: senza contatti per più di così il computer è "non connesso". I
-	// computer chiamano /changes ogni 25 secondi, qualunque sia l'intervallo dei riepiloghi.
+	// deviceOnlineWindow: senza contatti per più di così il computer è "non connesso". A riposo
+	// i computer chiamano /changes ogni 25 secondi, qualunque sia l'intervallo dei riepiloghi;
+	// durante un trasferimento contano i dati che passano (contactBody, contactWriter).
 	deviceOnlineWindow = 90 * time.Second
 	// defaultStatusEvery: secondi tra due riepiloghi, se l'amministratore non sceglie altro
 	defaultStatusEvery = 10
@@ -46,6 +48,36 @@ func (r *deviceReport) valid() bool {
 		(r.Busy == "" || r.Busy == "apertura" || r.Busy == "chiusura") && r.Send.valid() && r.Recv.valid()
 }
 
+// contactBody e contactWriter aggiornano l'ultimo contatto mentre passano i dati: un file
+// grande si trasferisce con una sola richiesta, che può durare ben più di deviceOnlineWindow.
+type contactBody struct {
+	io.ReadCloser
+	d *Device
+}
+
+func (b contactBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.d.seen.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+type contactWriter struct {
+	http.ResponseWriter
+	d *Device
+}
+
+func (w contactWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w contactWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if err == nil {
+		w.d.seen.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
 func (h *Hub) statusEveryLocked() int {
 	if validStatusEvery(h.cfg.StatusEvery) {
 		return h.cfg.StatusEvery
@@ -53,8 +85,10 @@ func (h *Hub) statusEveryLocked() int {
 	return defaultStatusEvery
 }
 
-// apiDeviceStatus riceve il riepilogo di un computer. Non salva su disco: lo fa deviceAuth,
-// al massimo una volta al minuto, insieme all'ultimo contatto.
+// apiDeviceStatus riceve il riepilogo di un computer. Di solito non salva su disco: lo fa
+// deviceAuth, al massimo una volta al minuto, insieme all'ultimo contatto. Salva subito solo
+// quando la cassaforte si apre o si chiude: è spesso l'ultimo riepilogo prima che il computer
+// si spenga, e dopo un riavvio del NAS non deve risultare aperta una cassaforte chiusa.
 func (h *Hub) apiDeviceStatus(w http.ResponseWriter, r *http.Request, d *Device) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, T("metodo non ammesso"))
@@ -67,7 +101,11 @@ func (h *Hub) apiDeviceStatus(w http.ResponseWriter, r *http.Request, d *Device)
 		return
 	}
 	h.mu.Lock()
+	save := d.Report == nil || d.Report.Open != rep.Open
 	d.Report, d.ReportAt, d.seq = rep, time.Now(), rep.Seq
+	if save {
+		h.saveCfg()
+	}
 	every := h.statusEveryLocked()
 	h.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]int{"every": every})
@@ -76,8 +114,8 @@ func (h *Hub) apiDeviceStatus(w http.ResponseWriter, r *http.Request, d *Device)
 // deviceViewLocked è la parte di /admin/api/status che dice cosa sta facendo un computer.
 func (h *Hub) deviceViewLocked(d *Device, now time.Time) map[string]any {
 	seen := d.LastSeen
-	if d.seen.After(seen) {
-		seen = d.seen
+	if t := time.Unix(0, d.seen.Load()); t.After(seen) {
+		seen = t
 	}
 	ago := now.Sub(seen)
 	connected := !seen.IsZero() && ago <= deviceOnlineWindow

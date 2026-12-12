@@ -70,7 +70,7 @@ type Device struct {
 	// ultimo riepilogo inviato dal computer (vedi devstatus.go): si sostituisce, non si modifica
 	Report   *deviceReport `json:"report,omitempty"`
 	ReportAt time.Time     `json:"reportAt,omitzero"`
-	seen     time.Time     // ultimo contatto esatto (LastSeen si salva al massimo una volta al minuto)
+	seen     atomic.Int64  // ultimo contatto esatto, unix nano (LastSeen si salva al massimo una volta al minuto)
 	seq      int64         // ultima modifica che il computer dice di avere già ricevuto
 }
 
@@ -341,7 +341,7 @@ func (h *Hub) deviceAuth(r *http.Request) *Device {
 	defer h.mu.Unlock()
 	for _, d := range h.cfg.Devices {
 		if d.TokenHash != "" && subtle.ConstantTimeCompare([]byte(d.TokenHash), []byte(th)) == 1 {
-			d.seen = time.Now()
+			d.seen.Store(time.Now().UnixNano())
 			if time.Since(d.LastSeen) > time.Minute {
 				d.LastSeen = time.Now()
 				h.saveCfg()
@@ -394,7 +394,8 @@ func (h *Hub) withDevice(fn func(http.ResponseWriter, *http.Request, *Device)) h
 				return
 			}
 		}
-		fn(w, r, d)
+		r.Body = contactBody{r.Body, d}
+		fn(contactWriter{w, d}, r, d)
 	}
 }
 
