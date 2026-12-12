@@ -332,7 +332,7 @@ const EN = {
  'adesso':'just now',
  // stato dei computer
  'Connessione':'Connection','Stato':'Status','Connesso':'Connected','Non connesso':'Not connected','Ultimo contatto: {d}':'Last contact: {d}',
- 'Allineato':'Up to date','In invio':'Sending','In ricezione':'Receiving','In attesa di conferma sul computer':'Awaiting confirmation on the computer','Apertura in corso':'Opening','Chiusura in corso':'Closing',
+ 'Allineato':'Up to date','In invio':'Sending','In ricezione':'Receiving','In attesa di conferma sul computer':'Awaiting confirmation on the computer','Apertura in corso':'Opening','Chiusura in corso':'Closing','Da verificare':'Needs checking',"L'indice del NAS è tornato indietro: questo computer potrebbe non ricevere alcune modifiche":'The NAS index went back to an earlier state: this computer may miss some changes',
  'Conflitti: {n}':'Conflicts: {n}','Problemi: {n}':'Problems: {n}','Ricezione dal NAS':'Receiving from the NAS','Invio al NAS':'Sending to the NAS',
  'Modifiche da ricevere: {n}':'Changes to receive: {n}','Modifiche da inviare: {n}':'Changes to send: {n}','Ultimo stato noto: {d}':'Last known status: {d}','Dati inviati {d}':'Data sent {d}',
  'Cassaforte aperta':'Vault open','Cassaforte chiusa':'Vault closed',"Stato disponibile dopo l'aggiornamento di encluca su quel computer":'Status available after updating encluca on that computer',
@@ -385,7 +385,7 @@ function onLangChange(){ refresh(); }
 const chip = (cls, text) => '<span class="chip '+cls+'">'+text+'</span>';
 function showLogin(){ $('loginBox').classList.remove('hidden'); $('app').classList.add('hidden'); $('loginPw').focus(); }
 // stato di un computer (campo state di /admin/api/status, vedi devstatus.go): colore e testo
-const DEV_STATE = {aligned:['ok','Allineato'], sending:['info','In invio'], receiving:['info','In ricezione'], waiting:['wait','In attesa di conferma sul computer'], opening:['info','Apertura in corso'], closing:['info','Chiusura in corso']};
+const DEV_STATE = {aligned:['ok','Allineato'], sending:['info','In invio'], receiving:['info','In ricezione'], waiting:['wait','In attesa di conferma sul computer'], opening:['info','Apertura in corso'], closing:['info','Chiusura in corso'], diverged:['ko','Da verificare']};
 // deviceRow: i valori ricevuti entrano solo come testo (textContent), mai come HTML
 function deviceRow(d, hubFiles){
   const tr = document.createElement('tr');
@@ -415,6 +415,7 @@ function deviceRow(d, hubFiles){
   if(d.connected && p.send) state.append(progHTML(t('Invio al NAS'), p.send));
   else if(p.pending) hint(state, t('Modifiche da inviare: {n}', {n:p.pending}));
   // dati non recenti: si dice a quando risalgono
+  if(d.state === 'diverged') hint(state, t("L'indice del NAS è tornato indietro: questo computer potrebbe non ricevere alcune modifiche"));
   const old = !d.connected ? t('Ultimo stato noto: {d}', {d:agoSec(d.reportAgo)}) + ' · ' : d.reportAgo >= 90 ? t('Dati inviati {d}', {d:agoSec(d.reportAgo)}) + ' · ' : '';
   hint(state, old + (p.open ? t('Cassaforte aperta') : t('Cassaforte chiusa')));
   return tr;

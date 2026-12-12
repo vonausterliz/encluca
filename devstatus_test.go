@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -262,4 +263,100 @@ func TestDeviceConnectedDuringTransfer(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("X-Encluca-Proto", "2")
 	srv(httptest.NewRecorder(), req)
+}
+
+func devOf(env *testEnv) (map[string]any, *Device) {
+	env.hub.mu.Lock()
+	defer env.hub.mu.Unlock()
+	d := env.hub.cfg.Devices[0]
+	return env.hub.deviceViewLocked(d, time.Now()), d
+}
+
+// Il computer ha già ricevuto modifiche che il NAS non conosce più (indice perso o copia
+// precedente): non è "allineato", nemmeno dopo che il NAS ha superato di nuovo quel numero.
+func TestDeviceAheadOfHub(t *testing.T) {
+	env := newTestEnv(t)
+	tok := env.deviceToken("pc")
+	env.report(t, tok, `{"seq":500}`)
+	if v, _ := devOf(env); v["state"] != "diverged" {
+		t.Fatalf("stato: %v", v["state"])
+	}
+	env.hub.mu.Lock()
+	env.hub.idx.Seq = 600
+	env.hub.mu.Unlock()
+	env.apiCall(t, http.MethodGet, "/api/v1/changes?since=600", tok, "2", nil)
+	env.report(t, tok, `{"seq":600}`)
+	if v, _ := devOf(env); v["state"] != "diverged" {
+		t.Fatalf("dopo nuove modifiche: %v", v["state"])
+	}
+}
+
+func TestDeviceAheadSeenFromChanges(t *testing.T) {
+	env := newTestEnv(t)
+	tok := env.deviceToken("pc")
+	env.report(t, tok, `{}`)
+	env.apiCall(t, http.MethodGet, "/api/v1/changes?since=500", tok, "2", nil)
+	if v, _ := devOf(env); v["state"] != "diverged" {
+		t.Fatalf("stato: %v", v["state"])
+	}
+}
+
+// Un riepilogo preparato prima dell'ultima /changes ma arrivato dopo non fa tornare il
+// computer "in ricezione".
+func TestDeviceLateReport(t *testing.T) {
+	env := newTestEnv(t)
+	tok := env.deviceToken("pc")
+	env.hub.mu.Lock()
+	env.hub.idx.Seq = 5
+	env.hub.idx.Entries["a"] = &Entry{Path: "a", Seq: 5}
+	env.hub.mu.Unlock()
+	env.apiCall(t, http.MethodGet, "/api/v1/changes?since=5", tok, "2", nil)
+	env.report(t, tok, `{"seq":4}`)
+	if v, _ := devOf(env); v["state"] != "aligned" || v["behind"] != 0 {
+		t.Fatalf("stato: %v", v)
+	}
+}
+
+// Orologio del NAS tornato indietro: un contatto nel futuro non vale come connessione, e
+// un computer che si fa sentire torna connesso e il contatto viene salvato.
+func TestDeviceClockBack(t *testing.T) {
+	env := newTestEnv(t)
+	tok := env.deviceToken("pc")
+	future := time.Now().Add(time.Hour)
+	env.hub.mu.Lock()
+	env.hub.cfg.Devices[0].LastSeen = future
+	env.hub.mu.Unlock()
+	if v, _ := devOf(env); v["connected"] != false || v["seenAgo"].(int64) < 0 {
+		t.Fatalf("contatto nel futuro: %v", v)
+	}
+	env.apiCall(t, http.MethodGet, "/api/v1/changes?since=0", tok, "2", nil)
+	v, d := devOf(env)
+	if v["connected"] != true || !d.LastSeen.Before(future) {
+		t.Fatalf("dopo un contatto: %v, salvato %v", v, d.LastSeen)
+	}
+}
+
+// All'arresto ordinato il NAS salva gli ultimi riepiloghi, anche quelli dell'ultimo minuto.
+func TestDeviceStatusSavedOnStop(t *testing.T) {
+	env := newTestEnv(t)
+	tok := env.deviceToken("pc")
+	env.report(t, tok, `{"files":1}`)
+	env.report(t, tok, `{"files":2}`)
+	t.Setenv("ENCLUCA_UPDATE_API", "http://127.0.0.1:1") // niente richieste a internet
+	env.hub.listen = "127.0.0.1:0"
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- env.hub.run(ctx) }()
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHub(env.hub.dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := h.cfg.Devices[0].Report; r == nil || r.Files != 2 {
+		t.Fatalf("riepilogo salvato: %+v", r)
+	}
 }

@@ -85,6 +85,17 @@ func (h *Hub) statusEveryLocked() int {
 	return defaultStatusEvery
 }
 
+// noteSeqLocked segna il computer che dichiara di avere ricevuto la modifica seq, se l'indice
+// non ci è ancora arrivato: l'indice è tornato indietro (perso e ricostruito, o ripreso da una
+// copia precedente) e quel computer può ignorare delle modifiche. Resta segnato anche quando
+// l'indice supera di nuovo quel numero: da lì in poi non si potrebbe più capire.
+func (h *Hub) noteSeqLocked(d *Device, seq int64) {
+	if seq > h.idx.Seq && !d.Ahead {
+		d.Ahead = true
+		h.saveCfg()
+	}
+}
+
 // apiDeviceStatus riceve il riepilogo di un computer. Di solito non salva su disco: lo fa
 // deviceAuth, al massimo una volta al minuto, insieme all'ultimo contatto. Salva subito solo
 // quando la cassaforte si apre o si chiude: è spesso l'ultimo riepilogo prima che il computer
@@ -102,7 +113,8 @@ func (h *Hub) apiDeviceStatus(w http.ResponseWriter, r *http.Request, d *Device)
 	}
 	h.mu.Lock()
 	save := d.Report == nil || d.Report.Open != rep.Open
-	d.Report, d.ReportAt, d.seq = rep, time.Now(), rep.Seq
+	d.Report, d.ReportAt = rep, time.Now()
+	h.noteSeqLocked(d, rep.Seq)
 	if save {
 		h.saveCfg()
 	}
@@ -114,14 +126,21 @@ func (h *Hub) apiDeviceStatus(w http.ResponseWriter, r *http.Request, d *Device)
 // deviceViewLocked è la parte di /admin/api/status che dice cosa sta facendo un computer.
 func (h *Hub) deviceViewLocked(d *Device, now time.Time) map[string]any {
 	seen := d.LastSeen
-	if t := time.Unix(0, d.seen.Load()); t.After(seen) {
-		seen = t
+	if n := d.seen.Load(); n != 0 {
+		seen = time.Unix(0, n)
 	}
+	// un contatto nel futuro (orologio del NAS tornato indietro) non dice se il computer è
+	// connesso adesso; pochi secondi sono solo richieste arrivate dopo now
 	ago := now.Sub(seen)
-	connected := !seen.IsZero() && ago <= deviceOnlineWindow
-	seq := d.seq
-	if seq == 0 && d.Report != nil {
-		seq = d.Report.Seq // NAS riavviato: vale l'ultimo riepilogo salvato
+	connected := !seen.IsZero() && ago > -5*time.Second && ago <= deviceOnlineWindow
+	ago = max(ago, 0)
+	// conta /changes, che è sempre in ordine; il riepilogo può arrivare in ritardo e vale solo
+	// finché il NAS, appena riavviato, non ha altro
+	var seq int64
+	if d.seq != nil {
+		seq = *d.seq
+	} else if d.Report != nil {
+		seq = d.Report.Seq
 	}
 	behind := 0
 	for _, e := range h.idx.Entries {
@@ -130,14 +149,14 @@ func (h *Hub) deviceViewLocked(d *Device, now time.Time) map[string]any {
 		}
 	}
 	v := map[string]any{"connected": connected, "seenAgo": int64(ago.Seconds()), "behind": behind,
-		"state": deviceState(d.Report, connected, behind)}
+		"state": deviceState(d.Report, connected, d.Ahead, behind)}
 	if d.Report != nil {
 		v["report"], v["reportAgo"] = d.Report, int64(now.Sub(d.ReportAt).Seconds())
 	}
 	return v
 }
 
-func deviceState(r *deviceReport, connected bool, behind int) string {
+func deviceState(r *deviceReport, connected, ahead bool, behind int) string {
 	switch {
 	case r == nil:
 		return "unknown" // versione di encluca che non invia il riepilogo
@@ -149,6 +168,8 @@ func deviceState(r *deviceReport, connected bool, behind int) string {
 		return "closing"
 	case r.HeldDeletes > 0:
 		return "waiting"
+	case ahead:
+		return "diverged"
 	case r.Recv != nil || behind > 0:
 		return "receiving"
 	case r.Send != nil || r.Pending > 0:

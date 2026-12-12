@@ -114,7 +114,7 @@ La pagina del NAS, in *Dispositivi*, mostra per ogni computer:
 
 - **Connesso / Non connesso**: è "Non connesso" dopo 90 secondi senza contatti.
 - **File**: quanti file della cassaforte ha, rispetto a quelli sul NAS.
-- **Stato**: *Allineato*, *In invio*, *In ricezione* (con l'avanzamento), *In attesa di conferma sul computer* (eliminazioni di massa), oltre a conflitti, problemi e cassaforte aperta o chiusa.
+- **Stato**: *Allineato*, *In invio*, *In ricezione* (con l'avanzamento), *In attesa di conferma sul computer* (eliminazioni di massa), oltre a conflitti, problemi e cassaforte aperta o chiusa. *Da verificare* vuol dire che l'indice del NAS è andato perso o è stato ripreso da una copia precedente: quel computer potrebbe non ricevere alcune modifiche.
 
 Di un computer spento resta l'ultimo stato noto, con l'indicazione di quando è arrivato. *Aggiorna lo stato ogni* decide ogni quanto i computer inviano questi dati (da 5 secondi a 5 minuti, 10 secondi di base) e vale per tutti.
 

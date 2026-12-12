@@ -71,7 +71,9 @@ type Device struct {
 	Report   *deviceReport `json:"report,omitempty"`
 	ReportAt time.Time     `json:"reportAt,omitzero"`
 	seen     atomic.Int64  // ultimo contatto esatto, unix nano (LastSeen si salva al massimo una volta al minuto)
-	seq      int64         // ultima modifica che il computer dice di avere già ricevuto
+	seq      *int64        // ultimo since di /changes (nil = nessuna dall'avvio del NAS)
+	// Ahead: il computer ha ricevuto modifiche che questo indice non conosce (vedi noteSeqLocked)
+	Ahead bool `json:"ahead,omitempty"`
 }
 
 // protoVersion è la versione del protocollo tra client e hub. La 2 (encluca 0.2.2) aggiunge
@@ -342,7 +344,8 @@ func (h *Hub) deviceAuth(r *http.Request) *Device {
 	for _, d := range h.cfg.Devices {
 		if d.TokenHash != "" && subtle.ConstantTimeCompare([]byte(d.TokenHash), []byte(th)) == 1 {
 			d.seen.Store(time.Now().UnixNano())
-			if time.Since(d.LastSeen) > time.Minute {
+			// negativo: l'orologio del NAS è tornato indietro
+			if ago := time.Since(d.LastSeen); ago > time.Minute || ago < 0 {
 				d.LastSeen = time.Now()
 				h.saveCfg()
 			}
@@ -523,7 +526,8 @@ func (h *Hub) apiChanges(w http.ResponseWriter, r *http.Request, d *Device) {
 		wait = 55
 	}
 	h.mu.Lock()
-	d.seq = since
+	d.seq = &since
+	h.noteSeqLocked(d, since)
 	h.mu.Unlock()
 	collect := func() (int64, []*Entry, chan struct{}) {
 		h.mu.Lock()
@@ -1195,7 +1199,10 @@ func (h *Hub) run(ctx context.Context) error {
 		case <-gdDone:
 		case <-time.After(3 * time.Second):
 		}
-		return nil
+		// gli ultimi riepiloghi dei computer sono solo in memoria (vedi devstatus.go)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.saveCfg()
 	}
 	return err
 }
